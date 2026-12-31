@@ -1,10 +1,96 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
-  <rect width="120" height="120" fill="#0c0824" />
-  <g transform="translate(25 20) scale(5)" shape-rendering="crispEdges">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#2b1c5c" />
+      <stop offset="68%" stop-color="#150e36" />
+      <stop offset="100%" stop-color="#0c0824" />
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="40%">
+      <stop offset="0%" stop-color="#68ffdb" stop-opacity="0.34" />
+      <stop offset="60%" stop-color="#7c4dff" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#68ffdb" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#ffffff" />
+      <stop offset="0.62" stop-color="#f8f6ff" />
+      <stop offset="0.62" stop-color="#dedaff" />
+      <stop offset="0.88" stop-color="#d0c8ff" />
+      <stop offset="0.88" stop-color="#b6a4ff" />
+    </linearGradient>
+  </defs>
+
+  <rect width="120" height="120" fill="url(#bg)" />
+  <rect width="120" height="120" fill="url(#glow)" />
+
+  <!-- Subtle sparkles -->
+  <g shape-rendering="crispEdges">
+    <path fill="#68ffdb" d="M91 17h3v3h3v3h-3v3h-3v-3h-3v-3h3z" />
+    <rect x="23" y="24" width="4" height="4" fill="#ff9ace" opacity="0.9" />
+  </g>
+
+  <!-- Original Ghosted Spirit mascot (28x26 at 2x = 56x52) -->
+  <g transform="translate(32 16) scale(2)" shape-rendering="crispEdges">
     <path
-      fill="#63ffda"
-      fill-rule="evenodd"
-      d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z"
+      fill="#130d32"
+      d="M9 0H18V1H21V3H23V5H24V8H25V12H27V13H28V17H27V18H25V24H24V25H20V24H18V23H17V25H15V26H11V25H10V23H8V24H6V25H2V23H3V20H4V17H1V16H0V13H1V12H3V11H4V7H5V5H6V3H8V1H9Z"
     />
+    <path
+      fill="#62ffdb"
+      d="M9 2H11V1H18V2H20V3H21V4H22V6H23V8H24V13H26V14H27V16H26V17H24V23H23V24H21V23H19V22H16V24H14V25H12V24H11V22H7V23H5V24H3V23H4V20H5V16H2V15H1V13H3V12H5V8H6V6H7V4H9Z"
+    />
+    <path
+      fill="#4a1f96"
+      opacity="0.32"
+      d="M22 6H23V8H24V13H26V14H27V16H26V17H24V23H23V24H21V23H19V22H16V24H14V25H12V24H11V22H7V23H5V24H3V23H4V20H7V19H11V20H13V21H15V19H19V18H21V15H22Z"
+    />
+    <path fill="#ffffff" opacity="0.72" d="M7 9V6H8V5H9V4H11V3H16V4H12V5H10V7H9V9Z" />
+    <path fill="#1b113b" d="M9 9H12V14H9ZM18 9H21V14H18ZM13 14H17V17H16V18H14V17H13Z" />
+    <path fill="#ff86ab" d="M7 14H10V15H7ZM20 14H23V15H20Z" />
+  </g>
+
+  <!-- Original GHOSTED pixel wordmark from Arcade.tsx -->
+  <g transform="translate(16 78) scale(0.854)" fill-rule="evenodd" shape-rendering="crispEdges">
+    <g transform="translate(0 0)">
+      <path d="M2 0H11V1H12V2H13V4H5V12H8V10H7V7H13V14H12V15H11V16H2V15H1V14H0V2H1V1H2Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M2 0H11V1H12V2H13V4H5V12H8V10H7V7H13V14H12V15H11V16H2V15H1V14H0V2H1V1H2Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M2 0H11V1H12V2H13V4H5V12H8V10H7V7H13V14H12V15H11V16H2V15H1V14H0V2H1V1H2Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M2 0H11V1H12V2H13V4H5V12H8V10H7V7H13V14H12V15H11V16H2V15H1V14H0V2H1V1H2Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(15 0)">
+      <path d="M0 0H5V6H8V0H13V16H8V10H5V16H0Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M0 0H5V6H8V0H13V16H8V10H5V16H0Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M0 0H5V6H8V0H13V16H8V10H5V16H0Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M0 0H5V6H8V0H13V16H8V10H5V16H0Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(30 0)">
+      <path d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(46 0)">
+      <path d="M2 0H13V4H5V6H11V7H12V8H13V14H12V15H11V16H0V12H8V10H2V9H1V8H0V2H1V1H2Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M2 0H13V4H5V6H11V7H12V8H13V14H12V15H11V16H0V12H8V10H2V9H1V8H0V2H1V1H2Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M2 0H13V4H5V6H11V7H12V8H13V14H12V15H11V16H0V12H8V10H2V9H1V8H0V2H1V1H2Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M2 0H13V4H5V6H11V7H12V8H13V14H12V15H11V16H0V12H8V10H2V9H1V8H0V2H1V1H2Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(61 0)">
+      <path d="M0 0H13V4H9V16H4V4H0Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M0 0H13V4H9V16H4V4H0Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M0 0H13V4H9V16H4V4H0Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M0 0H13V4H9V16H4V4H0Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(76 0)">
+      <path d="M0 0H12V4H5V6H11V10H5V12H12V16H0Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M0 0H12V4H5V6H11V10H5V12H12V16H0Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M0 0H12V4H5V6H11V10H5V12H12V16H0Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M0 0H12V4H5V6H11V10H5V12H12V16H0Z" fill="url(#ice)" />
+    </g>
+    <g transform="translate(90 0)">
+      <path d="M0 0H10V1H11V2H12V3H13V13H12V14H11V15H10V16H0Z M5 4H8V12H5Z" transform="translate(0 3)" stroke="#10082d" stroke-width="2" fill="#10082d" />
+      <path d="M0 0H10V1H11V2H12V3H13V13H12V14H11V15H10V16H0Z M5 4H8V12H5Z" transform="translate(0 2)" fill="#602ec4" />
+      <path d="M0 0H10V1H11V2H12V3H13V13H12V14H11V15H10V16H0Z M5 4H8V12H5Z" transform="translate(0 1)" fill="#9873fa" />
+      <path d="M0 0H10V1H11V2H12V3H13V13H12V14H11V15H10V16H0Z M5 4H8V12H5Z" fill="url(#ice)" />
+    </g>
   </g>
 </svg>
