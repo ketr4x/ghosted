@@ -56,22 +56,46 @@ export interface RoomConnectionApi {
   returnToLobby: () => void;
 }
 
+interface StoredRoomSession {
+  playerId: string;
+  reconnectToken?: string;
+}
+
 function storageKeyForRoom(roomCode: string): string {
   return `ghosted_pid_${roomCode.toUpperCase()}`;
 }
 
-function readStoredPlayerId(roomCode: string): string | undefined {
+function readStoredRoomSession(roomCode: string): StoredRoomSession | undefined {
   try {
-    const val = window.sessionStorage.getItem(storageKeyForRoom(roomCode));
-    return val || undefined;
+    const raw = window.sessionStorage.getItem(storageKeyForRoom(roomCode));
+    if (!raw) return undefined;
+    if (raw.startsWith("{")) {
+      const parsed = JSON.parse(raw) as Partial<StoredRoomSession>;
+      if (typeof parsed.playerId === "string" && parsed.playerId) {
+        return {
+          playerId: parsed.playerId,
+          reconnectToken:
+            typeof parsed.reconnectToken === "string" ? parsed.reconnectToken : undefined,
+        };
+      }
+      return undefined;
+    }
+    return { playerId: raw };
   } catch {
     return undefined;
   }
 }
 
-function writeStoredPlayerId(roomCode: string, playerId: string): void {
+function writeStoredRoomSession(
+  roomCode: string,
+  playerId: string,
+  reconnectToken: string,
+): void {
   try {
-    window.sessionStorage.setItem(storageKeyForRoom(roomCode), playerId);
+    window.sessionStorage.setItem(
+      storageKeyForRoom(roomCode),
+      JSON.stringify({ playerId, reconnectToken } satisfies StoredRoomSession),
+    );
   } catch {
     // ignore storage failures
   }
@@ -134,6 +158,7 @@ export function useRoomConnection({
   const wsRef = useRef<WebSocket | null>(null);
   const clockOffsetRef = useRef<number>(0);
   const playerIdRef = useRef<string | null>(null);
+  const reconnectTokenRef = useRef<string | null>(null);
   const playerNameRef = useRef<string>(playerName);
   const asSpectatorRef = useRef<boolean>(asSpectator);
   const errorTimerRef = useRef<number | null>(null);
@@ -189,6 +214,7 @@ export function useRoomConnection({
     setPlayerId(null);
     setActiveEmotes([]);
     playerIdRef.current = null;
+    reconnectTokenRef.current = null;
     if (!roomCode || !enabled) {
       setStatus("idle");
       return;
@@ -237,11 +263,14 @@ export function useRoomConnection({
           ws.close();
           return;
         }
-        const existingId = playerIdRef.current ?? readStoredPlayerId(normalizedCode);
+        const stored = readStoredRoomSession(normalizedCode);
+        const existingId = playerIdRef.current ?? stored?.playerId;
+        const existingToken = reconnectTokenRef.current ?? stored?.reconnectToken;
         const joinMsg: ClientMessage = {
           type: "join",
           name: playerNameRef.current,
           playerId: existingId,
+          reconnectToken: existingToken,
           asSpectator: asSpectatorRef.current,
         };
         ws.send(JSON.stringify(joinMsg));
@@ -269,8 +298,9 @@ export function useRoomConnection({
             reconnectAttemptRef.current = 0;
             setStatus("connected");
             playerIdRef.current = msg.playerId;
+            reconnectTokenRef.current = msg.reconnectToken;
             setPlayerId(msg.playerId);
-            writeStoredPlayerId(normalizedCode, msg.playerId);
+            writeStoredRoomSession(normalizedCode, msg.playerId, msg.reconnectToken);
             const approxOffset = msg.snapshot.serverNow - Date.now();
             clockOffsetRef.current = approxOffset;
             setClockOffsetMs(approxOffset);

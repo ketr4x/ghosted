@@ -217,8 +217,8 @@ export function renderPrivacyPage(opts: { origin: string; supportEmail?: string 
     <p><strong>When you play as a guest:</strong></p>
     <ul>
       <li>We do not collect your email address, Google profile, or persistent account history.</li>
-      <li>Your browser stores your chosen nickname, sound mute preference, and local daily puzzle progress in <code>localStorage</code>, plus a temporary per-room reconnect ID in <code>sessionStorage</code>.</li>
-      <li>Active game room state (such as your in-room nickname and round moves) is held temporarily in Cloudflare Durable Objects so players in the room can play together.</li>
+      <li>Your browser stores your chosen nickname, sound settings (mute and volume), and local daily puzzle progress in <code>localStorage</code>, plus a temporary per-room reconnect token in <code>sessionStorage</code>.</li>
+      <li>Active game room state (such as your in-room nickname and round moves) is held temporarily in Cloudflare Durable Objects so players in the room can play together, and abandoned rooms are automatically wiped after 30 minutes of inactivity.</li>
     </ul>
 
     <p><strong>When you choose to sign in with Google:</strong></p>
@@ -265,25 +265,39 @@ export function renderPrivacyPage(opts: { origin: string; supportEmail?: string 
     <ul>
       <li><code>ghosted_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> on HTTPS): HMAC-signed session cookie keeping you signed in for up to 30 days.</li>
       <li><code>ghosted_oauth</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, 10-minute expiry): Short-lived cookie used only during the Google OAuth login handshake to verify PKCE and CSRF state, then immediately cleared.</li>
-      <li>Browser <code>localStorage</code> / <code>sessionStorage</code>: Stores your nickname, sound toggle, local daily puzzle state, and room reconnection token.</li>
+      <li>Browser <code>localStorage</code> / <code>sessionStorage</code>: Stores your nickname, sound settings, local daily puzzle state, and private per-room reconnection token.</li>
     </ul>
 
-    <h2>5. Data Storage &amp; Security</h2>
+    <h2>5. Data Storage, Sub-Processors &amp; Security</h2>
     <p>
-      Signed-in user profiles and gameplay statistics are stored in isolated, per-user SQLite-backed
-      Cloudflare Durable Objects hosted on Cloudflare’s infrastructure. All production traffic is encrypted
-      in transit over HTTPS/WSS, OAuth uses PKCE (<code>S256</code>) and signed state tokens, and
-      state-changing account endpoints enforce same-origin CSRF checks.
+      Ghosted relies on two infrastructure/service providers to operate:
+      <strong>Cloudflare</strong> (Workers and isolated per-user SQLite-backed Durable Objects for
+      hosting, rooms, and optional profile storage) and <strong>Google</strong> (OAuth 2.0
+      authentication, only when you choose to sign in).
+    </p>
+    <p>
+      All production traffic is encrypted in transit over HTTPS/WSS. OAuth uses PKCE
+      (<code>S256</code>) and signed state tokens, session cookies are HMAC-signed and
+      <code>HttpOnly</code> with server-side revocation on sign-out, state-changing endpoints and
+      WebSockets enforce same-origin checks, and inactive game rooms are automatically purged after
+      30 minutes with no connected players.
     </p>
 
-    <h2>6. Data Retention &amp; Deleting Your Data</h2>
+    <h2>6. Data Retention, GDPR Rights &amp; Deleting Your Data</h2>
     <p>
-      We retain your profile and gameplay statistics for as long as you keep your Ghosted account. You
-      remain in full control of your data:
+      For optional accounts, we process your Google profile and gameplay data based on your
+      <strong>consent</strong> and to provide the account and stats features you request. We retain
+      your profile and statistics only for as long as you keep your Ghosted account.
+    </p>
+    <p>
+      Under applicable privacy laws (including the EU GDPR), you have the right to access, correct,
+      export, or delete your personal data and withdraw consent at any time:
     </p>
     <ul>
-      <li><strong>Delete inside Ghosted:</strong> Open your Profile dialog from the top bar and click <strong>Delete account</strong>. This immediately and permanently deletes your profile, Google account info, match history, and daily puzzle stats from our servers and clears your session cookie.</li>
-      <li><strong>Revoke Google access:</strong> You can revoke Ghosted’s sign-in access at any time from your <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">Google Account permissions page</a>.</li>
+      <li><strong>Access &amp; edit:</strong> View all stored profile details and stats or update your nickname directly in the Profile dialog.</li>
+      <li><strong>Delete inside Ghosted:</strong> Open your Profile dialog from the top bar and click <strong>Delete account</strong>. This immediately and permanently deletes your profile, Google account info, match history, and daily puzzle stats from our servers and revokes your session.</li>
+      <li><strong>Revoke Google access:</strong> You can also revoke Ghosted’s sign-in access at any time from your <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">Google Account permissions page</a>.</li>
+      <li><strong>Other requests (including data export):</strong> ${contactHtml}</li>
     </ul>
 
     <h2>7. Children’s Privacy</h2>
@@ -382,4 +396,7 @@ export const LEGAL_RESPONSE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
 } as const;

@@ -114,6 +114,36 @@ describe("Worker Google auth utilities", () => {
       ),
     ).toBe(false);
 
+    // Reject requests missing Origin, Referer, and Sec-Fetch-Site
+    expect(
+      isSameOriginRequest(
+        new Request("https://ghosted.example/api/profile", { method: "DELETE" }),
+      ),
+    ).toBe(false);
+
+    // Allow Sec-Fetch-Site: same-origin even without explicit Origin
+    expect(
+      isSameOriginRequest(
+        new Request("https://ghosted.example/api/profile", {
+          method: "DELETE",
+          headers: { "Sec-Fetch-Site": "same-origin" },
+        }),
+      ),
+    ).toBe(true);
+
+    // Reject Sec-Fetch-Site: same-site (subdomain)
+    expect(
+      isSameOriginRequest(
+        new Request("https://ghosted.example/api/profile", {
+          method: "DELETE",
+          headers: {
+            Origin: "https://sub.ghosted.example",
+            "Sec-Fetch-Site": "same-site",
+          },
+        }),
+      ),
+    ).toBe(false);
+
     expect(isSecureRequest(new Request("https://ghosted.example/"))).toBe(true);
     expect(isSecureRequest(new Request("http://localhost:5173/"))).toBe(false);
     expect(

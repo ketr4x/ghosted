@@ -105,7 +105,11 @@ const STORAGE_ENGINE_KEY = "engineState";
 const STORAGE_BOT_SCHEDULE_KEY = "botSchedule";
 const STORAGE_HOST_HINT_KEY = "hostNameHint";
 const STORAGE_PLAYER_USERS_KEY = "playerAuthUserIds";
+const STORAGE_RECONNECT_TOKENS_KEY = "playerReconnectTokens";
 const STORAGE_MATCH_TRACKING_KEY = "matchTracking";
+const STORAGE_IDLE_CLEANUP_KEY = "idleCleanupAt";
+const MAX_WS_MESSAGE_BYTES = 4096;
+const IDLE_ROOM_TTL_MS = 30 * 60 * 1000;
 
 export class GameRoomDO extends DurableObject<WorkerEnv> {
   private engine: GameEngine | null = null;
@@ -113,7 +117,9 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
   private botSchedule: BotAction[] = [];
   private hostNameHint: string | null = null;
   private playerAuthUserIds: Record<string, string> = {};
+  private playerReconnectTokens: Record<string, string> = {};
   private matchTracking: MatchTrackingState = { matchId: null, recorded: false };
+  private idleCleanupAt: number | null = null;
 
   private async ensureLoaded(roomCodeHint?: string): Promise<GameEngine> {
     if (this.engine) {
@@ -124,19 +130,32 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     }
 
     const dict = getDictionary();
-    const [savedEngine, savedSchedule, savedHostHint, savedPlayerUsers, savedMatchTracking] =
-      await Promise.all([
-        this.ctx.storage.get<SerializedEngineState>(STORAGE_ENGINE_KEY),
-        this.ctx.storage.get<BotAction[]>(STORAGE_BOT_SCHEDULE_KEY),
-        this.ctx.storage.get<string>(STORAGE_HOST_HINT_KEY),
-        this.ctx.storage.get<Record<string, string>>(STORAGE_PLAYER_USERS_KEY),
-        this.ctx.storage.get<MatchTrackingState>(STORAGE_MATCH_TRACKING_KEY),
-      ]);
+    const [
+      savedEngine,
+      savedSchedule,
+      savedHostHint,
+      savedPlayerUsers,
+      savedReconnectTokens,
+      savedMatchTracking,
+      savedIdleCleanupAt,
+    ] = await Promise.all([
+      this.ctx.storage.get<SerializedEngineState>(STORAGE_ENGINE_KEY),
+      this.ctx.storage.get<BotAction[]>(STORAGE_BOT_SCHEDULE_KEY),
+      this.ctx.storage.get<string>(STORAGE_HOST_HINT_KEY),
+      this.ctx.storage.get<Record<string, string>>(STORAGE_PLAYER_USERS_KEY),
+      this.ctx.storage.get<Record<string, string>>(STORAGE_RECONNECT_TOKENS_KEY),
+      this.ctx.storage.get<MatchTrackingState>(STORAGE_MATCH_TRACKING_KEY),
+      this.ctx.storage.get<number>(STORAGE_IDLE_CLEANUP_KEY),
+    ]);
 
     this.botSchedule = Array.isArray(savedSchedule) ? savedSchedule : [];
     this.hostNameHint = typeof savedHostHint === "string" ? savedHostHint : null;
     this.playerAuthUserIds =
       savedPlayerUsers && typeof savedPlayerUsers === "object" ? { ...savedPlayerUsers } : {};
+    this.playerReconnectTokens =
+      savedReconnectTokens && typeof savedReconnectTokens === "object"
+        ? { ...savedReconnectTokens }
+        : {};
     this.matchTracking =
       savedMatchTracking && typeof savedMatchTracking === "object"
         ? {
@@ -144,6 +163,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
             recorded: Boolean(savedMatchTracking.recorded),
           }
         : { matchId: null, recorded: false };
+    this.idleCleanupAt = typeof savedIdleCleanupAt === "number" ? savedIdleCleanupAt : null;
 
     if (savedEngine) {
       this.initialized = true;
@@ -162,15 +182,21 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       [STORAGE_ENGINE_KEY]: this.engine.serialize(),
       [STORAGE_BOT_SCHEDULE_KEY]: this.botSchedule,
       [STORAGE_PLAYER_USERS_KEY]: this.playerAuthUserIds,
+      [STORAGE_RECONNECT_TOKENS_KEY]: this.playerReconnectTokens,
       [STORAGE_MATCH_TRACKING_KEY]: this.matchTracking,
     };
     if (this.hostNameHint) {
       entries[STORAGE_HOST_HINT_KEY] = this.hostNameHint;
     }
+    if (this.idleCleanupAt !== null) {
+      entries[STORAGE_IDLE_CLEANUP_KEY] = this.idleCleanupAt;
+    } else {
+      await this.ctx.storage.delete(STORAGE_IDLE_CLEANUP_KEY);
+    }
     await this.ctx.storage.put(entries);
   }
 
-  private prunePlayerAuthUsers(): void {
+  private prunePlayerMaps(): void {
     if (!this.engine) return;
     const activeIds = new Set(this.engine.players.map((p) => p.id));
     for (const playerId of Object.keys(this.playerAuthUserIds)) {
@@ -178,10 +204,50 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         delete this.playerAuthUserIds[playerId];
       }
     }
+    for (const playerId of Object.keys(this.playerReconnectTokens)) {
+      if (!activeIds.has(playerId)) {
+        delete this.playerReconnectTokens[playerId];
+      }
+    }
+  }
+
+  private updateIdleCleanupTimer(now: number): void {
+    if (!this.engine) return;
+    if (this.engine.getConnectedHumanCount() === 0) {
+      if (this.idleCleanupAt === null) {
+        this.idleCleanupAt = now + IDLE_ROOM_TTL_MS;
+      }
+    } else {
+      this.idleCleanupAt = null;
+    }
+  }
+
+  private async purgeIdleRoom(): Promise<void> {
+    const roomCode = this.engine?.roomCode;
+    if (roomCode) {
+      try {
+        const lobbyId = this.env.LOBBY_REGISTRY.idFromName("global");
+        const stub = this.env.LOBBY_REGISTRY.get(lobbyId);
+        await stub.fetch(`https://lobby/room/${encodeURIComponent(roomCode)}`, {
+          method: "DELETE",
+        });
+      } catch {
+        // Best-effort lobby removal
+      }
+    }
+    this.engine = null;
+    this.initialized = false;
+    this.botSchedule = [];
+    this.hostNameHint = null;
+    this.playerAuthUserIds = {};
+    this.playerReconnectTokens = {};
+    this.matchTracking = { matchId: null, recorded: false };
+    this.idleCleanupAt = null;
+    await this.ctx.storage.deleteAll();
   }
 
   private beginMatchTracking(): void {
-    this.prunePlayerAuthUsers();
+    this.prunePlayerMaps();
     this.matchTracking = {
       matchId: crypto.randomUUID(),
       recorded: false,
@@ -260,6 +326,13 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
     if (tasks.length > 0) {
       await Promise.allSettled(tasks);
+    }
+
+    // Clear auth IDs of disconnected players once match stats are recorded so they do not linger.
+    for (const player of this.engine.players) {
+      if (!player.connected) {
+        delete this.playerAuthUserIds[player.id];
+      }
     }
   }
 
@@ -475,6 +548,9 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     if (this.botSchedule.length > 0) {
       candidates.push(this.botSchedule[0].at);
     }
+    if (this.idleCleanupAt !== null) {
+      candidates.push(this.idleCleanupAt);
+    }
 
     if (candidates.length === 0) {
       await this.ctx.storage.deleteAlarm();
@@ -538,7 +614,9 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       }
 
       engine.updatedAt = now;
+      this.updateIdleCleanupTimer(now);
       await this.persist();
+      await this.scheduleNextAlarm();
       await this.syncLobby();
 
       const summary = engine.getPublicSummary(now);
@@ -585,6 +663,13 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const byteLength =
+      typeof message === "string" ? message.length : message.byteLength;
+    if (byteLength > MAX_WS_MESSAGE_BYTES) {
+      this.sendTo(ws, { type: "error", message: "Message too large", code: "MESSAGE_TOO_LARGE" });
+      return;
+    }
+
     const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
     let parsed: ClientMessage;
     try {
@@ -623,9 +708,34 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       }
 
       if (parsed.type === "join") {
+        const requestedPlayerId =
+          typeof parsed.playerId === "string" && parsed.playerId.trim().length > 0
+            ? parsed.playerId.trim()
+            : undefined;
+        const providedToken =
+          typeof parsed.reconnectToken === "string" && parsed.reconnectToken.trim().length > 0
+            ? parsed.reconnectToken.trim()
+            : undefined;
+
+        // Prevent seat hijacking: only allow reclaiming an existing playerId with a valid
+        // private reconnectToken or a matching server-verified Google account ID.
+        let authorizedPlayerId: string | undefined;
+        if (requestedPlayerId) {
+          const existing = engine.players.find((p) => p.id === requestedPlayerId && !p.isBot);
+          if (existing) {
+            const expectedToken = this.playerReconnectTokens[existing.id];
+            const expectedAuthUid = this.playerAuthUserIds[existing.id];
+            const tokenMatches = Boolean(expectedToken && providedToken && expectedToken === providedToken);
+            const authMatches = Boolean(expectedAuthUid && att.authUserId && expectedAuthUid === att.authUserId);
+            if (tokenMatches || authMatches) {
+              authorizedPlayerId = existing.id;
+            }
+          }
+        }
+
         const { player, isNew } = engine.addOrReconnectPlayer({
           name: typeof parsed.name === "string" ? parsed.name : "GhostPlayer",
-          playerId: typeof parsed.playerId === "string" ? parsed.playerId : undefined,
+          playerId: authorizedPlayerId,
           asSpectator: Boolean(parsed.asSpectator),
           now,
         });
@@ -654,10 +764,15 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         if (updatedAtt.authUserId) {
           this.playerAuthUserIds[player.id] = updatedAtt.authUserId;
         }
+        if (!this.playerReconnectTokens[player.id]) {
+          this.playerReconnectTokens[player.id] = crypto.randomUUID();
+        }
+        this.updateIdleCleanupTimer(now);
 
         this.sendTo(ws, {
           type: "welcome",
           playerId: player.id,
+          reconnectToken: this.playerReconnectTokens[player.id],
           snapshot: engine.getSnapshotFor(player.id, now),
         });
 
@@ -666,6 +781,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         }
         this.broadcastState(now, updatedAtt.connId);
         await this.persist();
+        await this.scheduleNextAlarm();
         await this.syncLobby();
         return;
       }
@@ -724,6 +840,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         case "kick_player": {
           const kicked = engine.kickPlayer(actorId, parsed.playerId, now);
           delete this.playerAuthUserIds[kicked.id];
+          delete this.playerReconnectTokens[kicked.id];
           for (const targetWs of this.ctx.getWebSockets()) {
             const targetAtt = targetWs.deserializeAttachment() as SocketAttachment | null;
             if (targetAtt?.playerId === kicked.id) {
@@ -880,7 +997,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
         case "return_to_lobby": {
           engine.returnToLobby(actorId, now);
-          this.prunePlayerAuthUsers();
+          this.prunePlayerMaps();
           this.broadcastState(now);
           await this.persist();
           await this.syncLobby();
@@ -926,11 +1043,17 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     const res = engine.disconnectPlayer(att.playerId, now, true);
     if (res.removed) {
       delete this.playerAuthUserIds[att.playerId];
+      delete this.playerReconnectTokens[att.playerId];
     }
+    this.updateIdleCleanupTimer(now);
     if (res.changed) {
       this.broadcastState(now, att.connId);
       await this.persist();
+      await this.scheduleNextAlarm();
       await this.syncLobby();
+    } else if (this.idleCleanupAt !== null) {
+      await this.persist();
+      await this.scheduleNextAlarm();
     }
   }
 
@@ -945,6 +1068,20 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
   async alarm(): Promise<void> {
     const engine = await this.ensureLoaded();
     const now = Date.now();
+    if (!this.initialized) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+
+    if (
+      this.idleCleanupAt !== null &&
+      now >= this.idleCleanupAt &&
+      engine.getConnectedHumanCount() === 0
+    ) {
+      await this.purgeIdleRoom();
+      return;
+    }
+
     let stateChanged = false;
     let lobbySyncNeeded = false;
 

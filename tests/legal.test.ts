@@ -17,6 +17,9 @@ describe("Server-rendered legal pages", () => {
     expect(html).toContain("Delete account");
     expect(html).toContain("https://myaccount.google.com/permissions");
     expect(html).toContain("mailto:privacy@ghosted.example");
+    expect(html).toContain("GDPR");
+    expect(html).toContain("30 minutes");
+    expect(html).toContain("Cloudflare");
   });
 
   it("escapes untrusted origin or email values and renders Terms of Service", () => {

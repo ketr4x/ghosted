@@ -9,7 +9,7 @@ import {
   type WorkerEnv,
 } from "./GameRoomDO";
 import { LobbyRegistryDO } from "./LobbyRegistryDO";
-import { UserProfileDO } from "./UserProfileDO";
+import { INTERNAL_SESSION_IAT_HEADER, UserProfileDO } from "./UserProfileDO";
 import {
   clearCookie,
   getAuthenticatedSession,
@@ -69,6 +69,30 @@ interface SubmitDailyBody {
   moves?: DailyMove[];
 }
 
+const API_NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const MAX_ROOM_INIT_BODY_BYTES = 4096;
+const MAX_NICKNAME_BODY_BYTES = 512;
+
+function sessionIatHeaders(iat?: number): Record<string, string> {
+  return { [INTERNAL_SESSION_IAT_HEADER]: String(typeof iat === "number" ? iat : 0) };
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return null;
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return null;
+  }
+  return text;
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -101,7 +125,7 @@ export default {
     }
 
     if (request.method === "POST" && pathname === "/api/auth/logout") {
-      return handleLogout(request);
+      return handleLogout(request, env);
     }
 
     if (request.method === "GET" && pathname === "/api/auth/me") {
@@ -110,16 +134,18 @@ export default {
       if (!session) {
         return Response.json(
           { configured, user: null, profile: null } satisfies AuthMeResponse,
-          { headers: { "Cache-Control": "no-store" } },
+          { headers: API_NO_STORE_HEADERS },
         );
       }
 
       const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
-      const profileRes = await stub.fetch("https://profile/profile");
+      const profileRes = await stub.fetch("https://profile/profile", {
+        headers: sessionIatHeaders(session.iat),
+      });
       if (!profileRes.ok) {
         const headers = new Headers({
           "Content-Type": "application/json",
-          "Cache-Control": "no-store",
+          ...API_NO_STORE_HEADERS,
         });
         headers.append("Set-Cookie", clearCookie(SESSION_COOKIE_NAME, isSecureRequest(request)));
         return new Response(
@@ -130,7 +156,7 @@ export default {
       const profile = (await profileRes.json()) as UserProfile;
       return Response.json(
         { configured, user: profile.user, profile } satisfies AuthMeResponse,
-        { headers: { "Cache-Control": "no-store" } },
+        { headers: API_NO_STORE_HEADERS },
       );
     }
 
@@ -138,28 +164,38 @@ export default {
     if (request.method === "GET" && pathname === "/api/profile") {
       const session = await getAuthenticatedSession(request, env);
       if (!session) {
-        return Response.json({ error: "Not signed in" }, { status: 401 });
+        return Response.json({ error: "Not signed in" }, { status: 401, headers: API_NO_STORE_HEADERS });
       }
       const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
-      return stub.fetch("https://profile/profile");
+      return stub.fetch("https://profile/profile", {
+        headers: sessionIatHeaders(session.iat),
+      });
     }
 
     if (request.method === "DELETE" && pathname === "/api/profile") {
       if (!isSameOriginRequest(request)) {
-        return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
+        return Response.json(
+          { error: "Cross-origin request rejected" },
+          { status: 403, headers: API_NO_STORE_HEADERS },
+        );
       }
       const session = await getAuthenticatedSession(request, env);
       if (!session) {
-        return Response.json({ error: "Not signed in" }, { status: 401 });
+        return Response.json({ error: "Not signed in" }, { status: 401, headers: API_NO_STORE_HEADERS });
       }
       const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
-      await stub.fetch("https://profile/profile", { method: "DELETE" });
+      const delRes = await stub.fetch("https://profile/profile", {
+        method: "DELETE",
+        headers: sessionIatHeaders(session.iat),
+      });
+      if (delRes.status === 401) {
+        return delRes;
+      }
 
       const isSecure = isSecureRequest(request);
       const headers = new Headers({
         "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
+        ...API_NO_STORE_HEADERS,
       });
       headers.append("Set-Cookie", clearCookie(SESSION_COOKIE_NAME, isSecure));
       headers.append("Set-Cookie", clearCookie(OAUTH_COOKIE_NAME, isSecure));
@@ -168,40 +204,55 @@ export default {
 
     if (request.method === "PATCH" && pathname === "/api/profile/nickname") {
       if (!isSameOriginRequest(request)) {
-        return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
+        return Response.json(
+          { error: "Cross-origin request rejected" },
+          { status: 403, headers: API_NO_STORE_HEADERS },
+        );
       }
       const session = await getAuthenticatedSession(request, env);
       if (!session) {
-        return Response.json({ error: "Not signed in" }, { status: 401 });
+        return Response.json({ error: "Not signed in" }, { status: 401, headers: API_NO_STORE_HEADERS });
       }
-      const body = await request.text();
+      const body = await readBoundedText(request, MAX_NICKNAME_BODY_BYTES);
+      if (body === null) {
+        return Response.json(
+          { error: "Request body too large" },
+          { status: 413, headers: API_NO_STORE_HEADERS },
+        );
+      }
       const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
       return stub.fetch("https://profile/nickname", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...sessionIatHeaders(session.iat) },
         body,
       });
     }
 
     if (request.method === "POST" && pathname === "/api/profile/daily") {
       if (!isSameOriginRequest(request)) {
-        return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
+        return Response.json(
+          { error: "Cross-origin request rejected" },
+          { status: 403, headers: API_NO_STORE_HEADERS },
+        );
       }
       const session = await getAuthenticatedSession(request, env);
       if (!session) {
-        return Response.json({ error: "Not signed in" }, { status: 401 });
+        return Response.json({ error: "Not signed in" }, { status: 401, headers: API_NO_STORE_HEADERS });
       }
 
       const body = (await request.json().catch(() => null)) as SubmitDailyBody | null;
       const date = typeof body?.date === "string" ? body.date : "";
       if (!isValidUtcDateString(date)) {
-        return Response.json({ error: "Invalid puzzle date" }, { status: 400 });
+        return Response.json({ error: "Invalid puzzle date" }, { status: 400, headers: API_NO_STORE_HEADERS });
       }
 
       const today = utcDateToday();
       const dayDiff = utcDayIndex(today) - utcDayIndex(date);
       if (dayDiff < 0 || dayDiff > 1) {
-        return Response.json({ error: "Puzzle date is outside submission window" }, { status: 400 });
+        return Response.json(
+          { error: "Puzzle date is outside submission window" },
+          { status: 400, headers: API_NO_STORE_HEADERS },
+        );
       }
 
       const rawMoves = Array.isArray(body?.moves) ? body.moves : null;
@@ -218,7 +269,7 @@ export default {
             /^[a-z]$/i.test(m.letter),
         )
       ) {
-        return Response.json({ error: "Invalid daily moves" }, { status: 400 });
+        return Response.json({ error: "Invalid daily moves" }, { status: 400, headers: API_NO_STORE_HEADERS });
       }
 
       const normalizedMoves: DailyMove[] = rawMoves.map((m) => ({
@@ -230,7 +281,10 @@ export default {
       const board = dailyPaths(puzzle);
       const game = playDaily(board, normalizedMoves);
       if (!game.done) {
-        return Response.json({ error: "Daily puzzle is not finished yet" }, { status: 400 });
+        return Response.json(
+          { error: "Daily puzzle is not finished yet" },
+          { status: 400, headers: API_NO_STORE_HEADERS },
+        );
       }
 
       const record: DailyPuzzleRecord = {
@@ -246,7 +300,7 @@ export default {
       const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
       return stub.fetch("https://profile/record-daily", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...sessionIatHeaders(session.iat) },
         body: JSON.stringify({ record }),
       });
     }
@@ -269,7 +323,27 @@ export default {
 
     // POST /api/rooms — create and initialize a new game room
     if (request.method === "POST" && pathname === "/api/rooms") {
-      const body = (await request.json().catch(() => ({}))) as CreateRoomBody;
+      if (!isSameOriginRequest(request)) {
+        return Response.json(
+          { error: "Cross-origin request rejected" },
+          { status: 403, headers: API_NO_STORE_HEADERS },
+        );
+      }
+      const rawBody = await readBoundedText(request, MAX_ROOM_INIT_BODY_BYTES);
+      if (rawBody === null) {
+        return Response.json(
+          { error: "Request body too large" },
+          { status: 413, headers: API_NO_STORE_HEADERS },
+        );
+      }
+      let body: CreateRoomBody = {};
+      if (rawBody.trim().length > 0) {
+        try {
+          body = JSON.parse(rawBody) as CreateRoomBody;
+        } catch {
+          body = {};
+        }
+      }
 
       for (let attempt = 0; attempt < 4; attempt++) {
         const roomCode = generateRoomCode(5);
@@ -305,6 +379,9 @@ export default {
 
     // GET /ws/room/:code — upgrade WebSocket into the room's Durable Object
     if (pathname.startsWith("/ws/room/")) {
+      if (!isSameOriginRequest(request)) {
+        return new Response("Cross-origin WebSocket rejected", { status: 403 });
+      }
       const rawCode = pathname.slice("/ws/room/".length);
       const code = sanitizeRoomCode(rawCode);
       if (!code) {
@@ -315,10 +392,25 @@ export default {
       }
 
       const session = await getAuthenticatedSession(request, env);
+      let verifiedAuthUid: string | null = null;
+      if (session?.uid) {
+        try {
+          const profileStub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
+          const checkRes = await profileStub.fetch("https://profile/profile", {
+            headers: sessionIatHeaders(session.iat),
+          });
+          if (checkRes.ok) {
+            verifiedAuthUid = session.uid;
+          }
+        } catch {
+          // Proceed as unauthenticated guest if profile check fails transiently
+        }
+      }
+
       const forwardHeaders = new Headers(request.headers);
       forwardHeaders.delete(INTERNAL_AUTH_USER_HEADER);
-      if (session?.uid) {
-        forwardHeaders.set(INTERNAL_AUTH_USER_HEADER, session.uid);
+      if (verifiedAuthUid) {
+        forwardHeaders.set(INTERNAL_AUTH_USER_HEADER, verifiedAuthUid);
       }
 
       const roomId = env.GAME_ROOMS.idFromName(code);

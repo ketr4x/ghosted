@@ -195,7 +195,7 @@ export type SfxEventType =
   | "player_join";
 
 export type ClientMessage =
-  | { type: "join"; name: string; playerId?: string; asSpectator?: boolean }
+  | { type: "join"; name: string; playerId?: string; reconnectToken?: string; asSpectator?: boolean }
   | { type: "update_rules"; rules: Partial<RoomRules> }
   | { type: "add_bot"; personality?: BotPersonality }
   | { type: "remove_bot"; botId: string }
@@ -216,7 +216,7 @@ export type ClientMessage =
   | { type: "ping"; clientTime: number };
 
 export type ServerMessage =
-  | { type: "welcome"; playerId: string; snapshot: RoomSnapshot }
+  | { type: "welcome"; playerId: string; reconnectToken: string; snapshot: RoomSnapshot }
   | { type: "state"; snapshot: RoomSnapshot }
   | { type: "tell"; tell: CursorTell | null }
   | { type: "challenge_type"; typedText: string; accusedId: string }

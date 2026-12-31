@@ -26,6 +26,7 @@ export interface SessionPayload {
   uid: string;
   name: string;
   picture?: string;
+  iat: number;
   exp: number;
 }
 
@@ -219,13 +220,20 @@ export async function handleGoogleAuthCallback(request: Request, env: WorkerEnv)
     return redirectWithCleanup(appendAuthError(returnTo, "userinfo_failed"));
   }
 
+  const safePicture =
+    typeof userInfo.picture === "string" &&
+    userInfo.picture.startsWith("https://") &&
+    userInfo.picture.length <= 512
+      ? userInfo.picture
+      : undefined;
+
   const userId = `google:${userInfo.sub}`;
   const authUser: AuthUser = {
     id: userId,
     name: (userInfo.name || userInfo.given_name || "GhostPlayer").trim().slice(0, 60),
     nickname: deriveDefaultNickname(userInfo.given_name, userInfo.name),
-    email: userInfo.email,
-    picture: userInfo.picture,
+    email: typeof userInfo.email === "string" ? userInfo.email.slice(0, 254) : undefined,
+    picture: safePicture,
   };
 
   let profile: UserProfile | null = null;
@@ -243,12 +251,14 @@ export async function handleGoogleAuthCallback(request: Request, env: WorkerEnv)
     return redirectWithCleanup(appendAuthError(returnTo, "profile_error"));
   }
 
+  const issuedAt = Date.now();
   const sessionToken = await signToken<SessionPayload>(
     {
       uid: userId,
       name: profile?.user.name ?? authUser.name,
       picture: profile?.user.picture ?? authUser.picture,
-      exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+      iat: issuedAt,
+      exp: issuedAt + SESSION_TTL_SECONDS * 1000,
     },
     secret,
   );
@@ -262,9 +272,21 @@ export async function handleGoogleAuthCallback(request: Request, env: WorkerEnv)
   );
 }
 
-export function handleLogout(request: Request): Response {
+export async function handleLogout(request: Request, env: WorkerEnv): Promise<Response> {
   if (!isSameOriginRequest(request)) {
-    return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
+    return Response.json(
+      { error: "Cross-origin request rejected" },
+      { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } },
+    );
+  }
+  const session = await getAuthenticatedSession(request, env);
+  if (session?.uid) {
+    try {
+      const stub = env.USER_PROFILES.get(env.USER_PROFILES.idFromName(session.uid));
+      await stub.fetch("https://profile/revoke-sessions", { method: "POST" });
+    } catch {
+      // Always clear cookies even if DO revocation fails transiently
+    }
   }
   const isSecure = isSecureRequest(request);
   const headers = new Headers({

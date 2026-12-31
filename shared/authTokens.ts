@@ -172,29 +172,30 @@ export function isSecureRequest(request: Request): boolean {
 
 export function isSameOriginRequest(request: Request): boolean {
   const secFetchSite = request.headers.get("Sec-Fetch-Site")?.trim().toLowerCase();
-  if (secFetchSite === "cross-site") return false;
+  if (secFetchSite && secFetchSite !== "same-origin") {
+    return false;
+  }
+
+  let reqOrigin: string;
+  try {
+    reqOrigin = new URL(request.url).origin;
+  } catch {
+    return false;
+  }
 
   const origin = request.headers.get("Origin")?.trim();
   if (origin) {
-    try {
-      const reqUrl = new URL(request.url);
-      return origin === reqUrl.origin;
-    } catch {
-      return false;
-    }
+    return origin === reqOrigin;
   }
 
   const referer = request.headers.get("Referer")?.trim();
   if (referer) {
     try {
-      const reqUrl = new URL(request.url);
-      const refUrl = new URL(referer);
-      return refUrl.origin === reqUrl.origin;
+      return new URL(referer).origin === reqOrigin;
     } catch {
       return false;
     }
   }
 
-  // Non-browser or same-origin callers without Origin/Referer (e.g. curl/tests)
-  return secFetchSite !== "cross-site";
+  return secFetchSite === "same-origin";
 }
