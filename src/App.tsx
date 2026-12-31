@@ -12,8 +12,10 @@ import {
   X,
 } from "lucide-react";
 import { sanitizePlayerName, sanitizeRoomCode } from "@shared/protocol";
-import { Popup, Spirit } from "./components/Arcade";
+import { HowToPlay } from "./components/HowToPlay";
+import { Emotes, Popup, Spirit } from "./components/Arcade";
 import { ChallengeTheater } from "@src/components/ChallengeTheater";
+import { DailyPuzzleView } from "./components/DailyPuzzleView";
 import { GameArena } from "@src/components/GameArena";
 import { GameOverView } from "@src/components/GameOverView";
 import { HomeScreen } from "@src/components/HomeScreen";
@@ -72,7 +74,11 @@ export function App() {
   const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(
     initialRoom && initialSavedName.trim().length === 0 ? initialRoom : null,
   );
+  const [daily, setDaily] = useState(
+    () => !initialRoom && new URLSearchParams(location.search).has("daily"),
+  );
   const [joinAsSpectator, setJoinAsSpectator] = useState<boolean>(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [help, setHelp] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
@@ -102,6 +108,9 @@ export function App() {
   }, []);
 
   const handleLeaveRoom = useCallback(() => {
+    setConfirmLeave(false);
+    setHelp(false);
+    setDaily(false);
     setActiveRoomCode(null);
     setPendingInviteRoom(null);
     setJoinAsSpectator(false);
@@ -120,6 +129,10 @@ export function App() {
   useEffect(() => {
     const onPopState = () => {
       const code = readInitialRoomFromUrl();
+      setHelp(false);
+      setConfirmLeave(false);
+      setJoinAsSpectator(false);
+      setDaily(!code && new URLSearchParams(location.search).has("daily"));
       if (!code) {
         setActiveRoomCode(null);
         setPendingInviteRoom(null);
@@ -145,7 +158,18 @@ export function App() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [room.snapshot?.phase, activeRoomCode]);
+  }, [room.snapshot?.phase, activeRoomCode, daily]);
+
+  const phase = room.snapshot?.phase;
+  const live = phase === "playing" || phase === "challenge" || phase === "round_result";
+  const requestLeave = () => {
+    if (live) setConfirmLeave(true);
+    else handleLeaveRoom();
+  };
+  useEffect(() => {
+    if (phase !== "lobby") setHelp(false);
+    if (!live) setConfirmLeave(false);
+  }, [phase, live]);
 
   const handleConfirmInviteJoin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,12 +182,17 @@ export function App() {
   };
 
   return (
-    <div className={activeRoomCode || pendingInviteRoom ? "world in-room" : "world"}>
+    <div className={activeRoomCode || pendingInviteRoom || daily ? "world in-room" : "world"}>
       <header className="topline">
-        {activeRoomCode || pendingInviteRoom ? (
-          <button className="wordmark" onClick={handleLeaveRoom} title="Leave room">
+        {activeRoomCode || pendingInviteRoom || daily ? (
+          <button
+            className="wordmark"
+            onClick={requestLeave}
+            aria-label={daily ? "Ghosted home" : "Ghosted · Leave room"}
+            title={daily ? "Back to home" : "Leave room"}
+          >
             <Spirit />
-            Ghosted
+            <span>Ghosted</span>
           </button>
         ) : (
           <button className="tool" onClick={() => setHelp(true)}>
@@ -171,8 +200,9 @@ export function App() {
             How to play
           </button>
         )}
+        {(phase === "playing" || phase === "challenge") && <Emotes items={room.activeEmotes} />}
         <div className="tools">
-          {activeRoomCode && (
+          {activeRoomCode && !room.roomEnded && (
             <div className="connection">
               <i className={room.status} />
               {room.status === "connected" ? activeRoomCode : room.status}
@@ -193,7 +223,9 @@ export function App() {
               aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
               onClick={() =>
                 void (
-                  fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+                  fullscreen
+                    ? document.exitFullscreen()
+                    : document.documentElement.requestFullscreen()
                 ).catch(() => {})
               }
             >
@@ -202,36 +234,14 @@ export function App() {
           )}
         </div>
       </header>
-      {help && (
-        <Popup title="How to play" close={() => setHelp(false)}>
-          <div className="example" aria-hidden="true">
-            <span>+</span>
-            <b>R</b>
-            <b>A</b>
-            <b>N</b>
-            <span>+</span>
+      {help && <HowToPlay rules={room.snapshot?.rules} close={() => setHelp(false)} />}
+      {confirmLeave && live && (
+        <Popup title="Leave this match?" close={() => setConfirmLeave(false)}>
+          <p>The game keeps going while you’re away. The timer is still running.</p>
+          <div className="pair">
+            <button className="push primary" onClick={() => setConfirmLeave(false)}>Stay</button>
+            <button className="push" onClick={handleLeaveRoom}>Leave room</button>
           </div>
-          <ol className="rules">
-            <li>
-              <b>Add one letter.</b> Choose either end, then tap or type a letter before time runs out.
-              Put T before RAN to start spelling TRANSIT.
-            </li>
-            <li>
-              <b>Don’t complete a word.</b> Finish a word of four or more letters, like RANT, or run out
-              of time and you take a strike.
-            </li>
-            <li>
-              <b>Call a bluff.</b> Challenge the last player to type a word containing the exact string
-              of letters. If they can, you take the strike. If they can’t, they do.
-            </li>
-            <li>
-              <b>Stay alive.</b> Collect G, H and O and you become a ghost. The last player standing
-              wins.
-            </li>
-          </ol>
-          <button className="push primary" onClick={() => setHelp(false)}>
-            Got it
-          </button>
         </Popup>
       )}
 
@@ -256,7 +266,9 @@ export function App() {
 
       {/* Main Content Stage */}
       <main className="flex flex-1 flex-col">
-        {pendingInviteRoom && !activeRoomCode ? (
+        {daily ? (
+          <DailyPuzzleView onLeave={handleLeaveRoom} />
+        ) : pendingInviteRoom && !activeRoomCode ? (
           <form onSubmit={handleConfirmInviteJoin} className="window m-auto p-6">
             <h2 className="mb-5">
               Join room <span className="mint">{pendingInviteRoom}</span>
@@ -305,12 +317,25 @@ export function App() {
             playerName={playerName}
             onChangePlayerName={handleChangePlayerName}
             onJoinRoom={handleJoinRoom}
+            onDaily={() => {
+              sfx.unlock();
+              sfx.hoverTick();
+              window.history.pushState(null, "", "/?daily");
+              setDaily(true);
+            }}
           />
-        ) : !room.snapshot ? (
+        ) : room.roomEnded ? (
+          <div className="window m-auto text-center p-7" role="alert">
+            <div className="w-16 mx-auto"><Spirit color="#ff9ace" cheeky /></div>
+            <h2 className="my-3">Room {activeRoomCode}</h2>
+            <p className="muted mb-5">{room.roomEnded}</p>
+            <button className="push primary" onClick={handleLeaveRoom}>Back to home</button>
+          </div>
+        ) : !room.snapshot || room.status === "reconnecting" ? (
           <div className="window m-auto text-center p-7">
             <Loader2 className="mx-auto mb-4 animate-spin mint" size={34} />
             <h2>
-              Joining <span className="mint">{activeRoomCode}</span>…
+              {room.status === "reconnecting" ? "Rejoining" : "Joining"} <span className="mint">{activeRoomCode}</span>…
             </h2>
             <button type="button" onClick={handleLeaveRoom} className="link mx-auto mt-4">
               Back to home
@@ -327,24 +352,23 @@ export function App() {
             onToggleRole={room.toggleRole}
             onKickPlayer={room.kickPlayer}
             onStartGame={room.startGame}
+            onHelp={() => setHelp(true)}
           />
         ) : room.snapshot.phase === "playing" ? (
           <GameArena
             snapshot={room.snapshot}
             myId={room.playerId}
-            activeEmotes={room.activeEmotes}
             getSyncedNow={room.getSyncedNow}
             onSendCursorTell={room.sendCursorTell}
             onSubmitLetter={room.submitLetter}
             onTriggerChallenge={room.triggerChallenge}
             onSendGhostEmote={room.sendGhostEmote}
-            onLeave={handleLeaveRoom}
+            onLeave={requestLeave}
           />
         ) : room.snapshot.phase === "challenge" ? (
           <ChallengeTheater
             snapshot={room.snapshot}
             myId={room.playerId}
-            activeEmotes={room.activeEmotes}
             getSyncedNow={room.getSyncedNow}
             onTyping={room.sendChallengeTyping}
             onSubmitWord={room.submitChallengeWord}
@@ -364,6 +388,7 @@ export function App() {
             snapshot={room.snapshot}
             myId={room.playerId}
             onPlayAgain={room.playAgain}
+            onReturnToLobby={room.returnToLobby}
             onLeave={handleLeaveRoom}
           />
         )}

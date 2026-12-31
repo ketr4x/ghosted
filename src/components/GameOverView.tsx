@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Crown, RotateCcw } from "lucide-react";
-import { Explorer, Spirit, Strikes } from "./Arcade";
+import { Explorer, RoundSummary, Spirit, Strikes } from "./Arcade";
 import type { PlayerState, RoomSnapshot } from "@shared/protocol";
 import { sfx } from "@src/lib/sfx";
 
@@ -8,6 +8,7 @@ interface GameOverViewProps {
   snapshot: RoomSnapshot;
   myId: string | null;
   onPlayAgain: () => void;
+  onReturnToLobby: () => void;
   onLeave: () => void;
 }
 
@@ -21,7 +22,9 @@ interface MatchAward {
 function computeAwards(players: PlayerState[]): MatchAward[] {
   const awards: MatchAward[] = [];
 
-  const topBluffer = [...players].sort((a, b) => b.stats.bluffsSurvived - a.stats.bluffsSurvived)[0];
+  const topBluffer = [...players].sort(
+    (a, b) => b.stats.bluffsSurvived - a.stats.bluffsSurvived,
+  )[0];
   if (topBluffer && topBluffer.stats.bluffsSurvived > 0) {
     awards.push({
       title: "Best Bluffer",
@@ -31,7 +34,9 @@ function computeAwards(players: PlayerState[]): MatchAward[] {
     });
   }
 
-  const challengeAce = [...players].sort((a, b) => b.stats.challengesWon - a.stats.challengesWon)[0];
+  const challengeAce = [...players].sort(
+    (a, b) => b.stats.challengesWon - a.stats.challengesWon,
+  )[0];
   if (challengeAce && challengeAce.stats.challengesWon > 0) {
     awards.push({
       title: "Challenge Ace",
@@ -46,12 +51,14 @@ function computeAwards(players: PlayerState[]): MatchAward[] {
     awards.push({
       title: "Most Letters",
       playerName: mostLetters.name,
-      metric: `${mostLetters.stats.lettersPlayed} letters locked`,
+      metric: `${mostLetters.stats.lettersPlayed} letter${mostLetters.stats.lettersPlayed === 1 ? "" : "s"} played`,
       accent: "#ffb800",
     });
   }
 
-  const wordMagnet = [...players].sort((a, b) => b.stats.wordsCompleted - a.stats.wordsCompleted)[0];
+  const wordMagnet = [...players].sort(
+    (a, b) => b.stats.wordsCompleted - a.stats.wordsCompleted,
+  )[0];
   if (wordMagnet && wordMagnet.stats.wordsCompleted > 0) {
     awards.push({
       title: "Word Magnet",
@@ -64,7 +71,7 @@ function computeAwards(players: PlayerState[]): MatchAward[] {
   return awards;
 }
 
-export function GameOverView({ snapshot, myId, onPlayAgain, onLeave }: GameOverViewProps) {
+export function GameOverView({ snapshot, myId, onPlayAgain, onReturnToLobby, onLeave }: GameOverViewProps) {
   const [showExplorer, setShowExplorer] = useState(false);
 
   const me = snapshot.players.find((p) => p.id === myId) ?? null;
@@ -74,6 +81,7 @@ export function GameOverView({ snapshot, myId, onPlayAgain, onLeave }: GameOverV
     [snapshot.players],
   );
 
+  const canRematch = contestants.filter((p) => p.connected).length >= 2;
   const winner =
     contestants.find((p) => p.id === snapshot.winnerId) ??
     contestants.find((p) => p.status === "alive") ??
@@ -99,7 +107,14 @@ export function GameOverView({ snapshot, myId, onPlayAgain, onLeave }: GameOverV
           <Crown size={38} className="gold" />
           <Spirit color={winner?.accentColor} />
           <span className="pixel">Last one standing</span>
-          <h1>{winner?.id === myId ? "You win!" : winner ? winner.name + " wins!" : "Game over"}</h1>
+          <h1>
+            {winner?.id === myId ? "You win!" : winner ? winner.name + " wins!" : "Game over"}
+          </h1>
+          {finalResult && (
+            <p className="muted">
+              <RoundSummary result={finalResult} />
+            </p>
+          )}
         </div>
         <div className="pair">
           <button className="push" onClick={onLeave}>
@@ -109,17 +124,26 @@ export function GameOverView({ snapshot, myId, onPlayAgain, onLeave }: GameOverV
             <button
               className="push primary"
               onClick={() => {
-                sfx.roundStartChime();
-                onPlayAgain();
+                sfx.unlock();
+                if (canRematch) onPlayAgain();
+                else onReturnToLobby();
               }}
             >
               <RotateCcw />
-              Play Again
+              {canRematch ? "Play Again" : "Back to lobby"}
             </button>
           ) : (
             <p className="muted self-center">Waiting for the host…</p>
           )}
         </div>
+        {isHost && canRematch && (
+          <button className="link mx-auto mb-4" onClick={onReturnToLobby}>
+            Back to lobby
+          </button>
+        )}
+        {isHost && !canRematch && (
+          <p className="muted text-center mb-4">Invite another player or add a bot in the lobby.</p>
+        )}
         {!!awards.length && (
           <div className="awards">
             {awards.map((a) => (
@@ -144,9 +168,12 @@ export function GameOverView({ snapshot, myId, onPlayAgain, onLeave }: GameOverV
               <Strikes word={snapshot.rules.strikeWord} count={player.strikes} />
             </div>
             <small>
-              {player.stats.challengesWon} wins · {player.stats.challengesLost} losses in challenges
+              Won {player.stats.challengesWon} of{" "}
+              {player.stats.challengesWon + player.stats.challengesLost} challenges
               <br />
-              {player.stats.bluffsSurvived} bluffs · {player.stats.wordsCompleted} words completed
+              {player.stats.bluffsSurvived} bluff{player.stats.bluffsSurvived === 1 ? "" : "s"}{" "}
+              survived · {player.stats.wordsCompleted} word
+              {player.stats.wordsCompleted === 1 ? "" : "s"} completed
             </small>
           </div>
         ))}

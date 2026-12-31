@@ -32,6 +32,7 @@ export interface RoomConnectionApi {
   snapshot: RoomSnapshot | null;
   activeEmotes: GhostEmote[];
   errorToast: string | null;
+  roomEnded: string | null;
   clockOffsetMs: number;
   getSyncedNow: () => number;
   dismissError: () => void;
@@ -52,6 +53,7 @@ export interface RoomConnectionApi {
   toggleReplayPause: () => void;
   nextRoundNow: () => void;
   playAgain: () => void;
+  returnToLobby: () => void;
 }
 
 function storageKeyForRoom(roomCode: string): string {
@@ -121,6 +123,7 @@ export function useRoomConnection({
   asSpectator = false,
   enabled = true,
 }: UseRoomConnectionOptions): RoomConnectionApi {
+  const [roomEnded, setRoomEnded] = useState<string | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("idle");
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
@@ -180,12 +183,14 @@ export function useRoomConnection({
   }, []);
 
   useEffect(() => {
+    setRoomEnded(null);
+    dismissError();
+    setSnapshot(null);
+    setPlayerId(null);
+    setActiveEmotes([]);
+    playerIdRef.current = null;
     if (!roomCode || !enabled) {
       setStatus("idle");
-      setSnapshot(null);
-      setPlayerId(null);
-      setActiveEmotes([]);
-      playerIdRef.current = null;
       return;
     }
 
@@ -208,6 +213,15 @@ export function useRoomConnection({
       }
     };
 
+    const endSession = (reason: string) => {
+      disposed = true;
+      cleanupTimers();
+      setStatus("disconnected");
+      setSnapshot(null);
+      setRoomEnded(reason);
+      wsRef.current?.close();
+    };
+
     const connect = (isReconnect: boolean) => {
       if (disposed) return;
       cleanupTimers();
@@ -223,9 +237,6 @@ export function useRoomConnection({
           ws.close();
           return;
         }
-        reconnectAttemptRef.current = 0;
-        setStatus("connected");
-
         const existingId = playerIdRef.current ?? readStoredPlayerId(normalizedCode);
         const joinMsg: ClientMessage = {
           type: "join",
@@ -255,6 +266,8 @@ export function useRoomConnection({
 
         switch (msg.type) {
           case "welcome": {
+            reconnectAttemptRef.current = 0;
+            setStatus("connected");
             playerIdRef.current = msg.playerId;
             setPlayerId(msg.playerId);
             writeStoredPlayerId(normalizedCode, msg.playerId);
@@ -314,6 +327,10 @@ export function useRoomConnection({
           }
           case "error": {
             sfx.rejectBuzz();
+            if (msg.code === "KICKED") {
+              endSession(msg.message);
+              return;
+            }
             showError(msg.message);
             break;
           }
@@ -333,8 +350,13 @@ export function useRoomConnection({
         }
       });
 
-      ws.addEventListener("close", () => {
+      ws.addEventListener("close", (event) => {
         if (disposed) return;
+        if (event.code === 4004) {
+          return endSession("Room not found. Check the code or ask for a new invite.");
+        }
+        if (event.code === 4001) return endSession("The host removed you from the room.");
+        if (event.code === 4002) return endSession("You joined this room in another tab.");
         cleanupTimers();
         const attempt = reconnectAttemptRef.current;
         reconnectAttemptRef.current = Math.min(attempt + 1, 6);
@@ -361,7 +383,7 @@ export function useRoomConnection({
       }
       setStatus("disconnected");
     };
-  }, [roomCode, enabled, showError]);
+  }, [roomCode, enabled, showError, dismissError]);
 
   useEffect(() => {
     return () => {
@@ -449,6 +471,7 @@ export function useRoomConnection({
     snapshot,
     activeEmotes,
     errorToast,
+    roomEnded,
     clockOffsetMs,
     getSyncedNow,
     dismissError,
@@ -469,5 +492,6 @@ export function useRoomConnection({
     toggleReplayPause,
     nextRoundNow,
     playAgain,
+    returnToLobby: () => send({ type: "return_to_lobby" }),
   };
 }

@@ -137,6 +137,8 @@ export interface GhostEmote {
   sentAt: number;
 }
 
+export const EMOTE_COOLDOWN_MS = 1200;
+
 export const GHOST_EMOTE_OPTIONS = [
   { emoji: "💀", label: "BLUFF!" },
   { emoji: "👻", label: "SPOOKY" },
@@ -210,6 +212,7 @@ export type ClientMessage =
   | { type: "toggle_replay_pause" }
   | { type: "next_round_now" }
   | { type: "play_again" }
+  | { type: "return_to_lobby" }
   | { type: "ping"; clientTime: number };
 
 export type ServerMessage =

@@ -36,8 +36,20 @@ export function Title() {
             onMouseEnter={() => sfx.hoverTick()}
             onClick={() => sfx.letterLock(i + 1)}
           >
-            <path d={path} transform="translate(0 3)" stroke="#10082d" strokeWidth="2" fill="#10082d" />
-            <path d={path} transform="translate(0 2)" stroke="#120932" strokeWidth="2" fill="#5125a5" />
+            <path
+              d={path}
+              transform="translate(0 3)"
+              stroke="#10082d"
+              strokeWidth="2"
+              fill="#10082d"
+            />
+            <path
+              d={path}
+              transform="translate(0 2)"
+              stroke="#120932"
+              strokeWidth="2"
+              fill="#5125a5"
+            />
             <path d={path} transform="translate(0 2)" fill="#602ec4" />
             <path d={path} transform="translate(0 1)" fill="#9873fa" />
             <path d={path} fill="url(#ice)" />
@@ -48,7 +60,13 @@ export function Title() {
   );
 }
 
-export function Spirit({ color = "#62ffdb", cheeky = false }: { color?: string; cheeky?: boolean }) {
+export function Spirit({
+  color = "#62ffdb",
+  cheeky = false,
+}: {
+  color?: string;
+  cheeky?: boolean;
+}) {
   return (
     <svg
       aria-hidden="true"
@@ -140,15 +158,14 @@ export function Reaction({ label }: { label: string }) {
 }
 
 export function Emotes({ items }: { items: GhostEmote[] }) {
+  if (!items.length) return null;
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+    <div aria-hidden className="emotes">
       {items.map((e) => (
-        <span
-          className="animate-emote-drift absolute flex items-center gap-2 rounded-xl bg-black/80 p-3"
-          key={e.id}
-          style={{ left: Math.max(12, Math.min(88, e.x <= 1 ? e.x * 100 : e.x)) + "%", bottom: "18%" }}
-        >
-          <Reaction label={e.label} /> {e.label} · {e.senderName}
+        <span key={e.id} className={e.x < 50 ? "from-left" : "from-right"}>
+          <Reaction label={e.label} />
+          {e.label}
+          <span className="truncate">{e.senderName}</span>
         </span>
       ))}
     </div>
@@ -180,13 +197,72 @@ export function MatchWord({ word, fragment }: { word: string; fragment: string }
   );
 }
 
+export function RoundSummary({ result }: { result: RoundResult }) {
+  const name = result.strikePlayerName;
+  const fragment = result.finalFragment.toUpperCase();
+  const word = (result.triggerWord ?? fragment).toUpperCase();
+  switch (result.reason) {
+    case "completed_word":
+      return (
+        <>
+          {name} completed <b className="pink">{word}</b>.
+        </>
+      );
+    case "challenge_bluff_caught":
+      return (
+        <>
+          {name} couldn’t prove a word containing <b>{fragment}</b> in time.
+        </>
+      );
+    case "challenge_bluff_folded":
+      return (
+        <>
+          {name} folded when challenged on <b>{fragment}</b>.
+        </>
+      );
+    case "challenge_proven_real":
+      return (
+        <>
+          {result.accusedName} proved{" "}
+          <b>
+            <MatchWord word={word} fragment={fragment} />
+          </b>
+          . {name} lost the challenge.
+        </>
+      );
+    case "timeout":
+      return (
+        <>
+          {name} ran out of time{" "}
+          {fragment ? (
+            <>
+              on <b>{fragment}</b>
+            </>
+          ) : (
+            "before playing a letter"
+          )}
+          .
+        </>
+      );
+  }
+}
+
 export function Explorer({ result }: { result: RoundResult }) {
   return (
     <div className="explorer">
       <div className="spread">
         <h2>Word explorer</h2>
-        <span className="muted">{result.totalMatchingWords.toLocaleString()} matches</span>
+        <span className="muted">
+          {result.totalMatchingWords.toLocaleString()}{" "}
+          {result.totalMatchingWords === 1 ? "match" : "matches"}
+        </span>
       </div>
+      {result.explorerFragment && result.explorerFragment !== result.finalFragment && (
+        <p className="muted mt-2">
+          No words fit <b className="pink">{result.finalFragment.toUpperCase()}</b>. These fit
+          the last playable letters, <b className="mint">{result.explorerFragment.toUpperCase()}</b>.
+        </p>
+      )}
       {result.explorerWords.length ? (
         <div className="chips">
           {result.explorerWords.slice(0, 16).map((item) => (

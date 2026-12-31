@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowRight,
+  CalendarDays,
   ChevronRight,
   Dices,
   DoorOpen,
@@ -18,10 +19,12 @@ import {
   type PublicRoomSummary,
   type RoomVisibility,
 } from "@shared/protocol";
+import { dailyMenuLabel } from "@src/lib/dailyProgress";
 import { sfx } from "@src/lib/sfx";
 
 interface HomeScreenProps {
   playerName: string;
+  onDaily: () => void;
   onChangePlayerName: (name: string) => void;
   onJoinRoom: (roomCode: string, asSpectator?: boolean) => void;
 }
@@ -41,7 +44,13 @@ const nicknames = [
   "NightOwl",
 ];
 
-export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeScreenProps) {
+export function HomeScreen({
+  playerName,
+  onChangePlayerName,
+  onJoinRoom,
+  onDaily,
+}: HomeScreenProps) {
+  const [dailyLabel] = useState(dailyMenuLabel);
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
   const [joinCode, setJoinCode] = useState("");
   const [joinAsSpectator, setJoinAsSpectator] = useState(false);
@@ -180,14 +189,16 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
           <Spirit color="#c2abff" />
           <input
             id="nickname"
+            disabled={busy}
             autoComplete="nickname"
             maxLength={18}
-            placeholder="Enter your name"
+            placeholder="GhostPlayer"
             value={playerName}
             onChange={(e) => onChangePlayerName(e.target.value)}
           />
           <button
             className="icon-btn"
+            disabled={busy}
             title="Random nickname"
             aria-label="Random nickname"
             onClick={() => {
@@ -217,6 +228,12 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
             Join Room
           </button>
         </div>
+        <button className="daily-link" disabled={busy} onClick={onDaily}>
+          <CalendarDays />
+          Daily puzzle
+          <span>{dailyLabel}</span>
+          <ChevronRight />
+        </button>
         <button className="browse" disabled={busy} onClick={() => open("rooms")}>
           <Globe />
           Browse public rooms
@@ -226,13 +243,18 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
 
       {panel === "host" && (
         <Popup title="Create a room" close={() => open(null)}>
-          <p>Invite friends by link or room code. You can set the rules and add bots in the lobby.</p>
+          <p>
+            Invite friends by link or room code. You can set the rules and add bots in the lobby.
+          </p>
           <div className="options">
             <button aria-pressed={visibility === "public"} onClick={() => setVisibility("public")}>
               <Globe />
               Public
             </button>
-            <button aria-pressed={visibility === "private"} onClick={() => setVisibility("private")}>
+            <button
+              aria-pressed={visibility === "private"}
+              onClick={() => setVisibility("private")}
+            >
               <Lock />
               Private
             </button>
@@ -252,7 +274,7 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
         <Popup title="Join a room" close={() => open(null)}>
           <form onSubmit={handleJoinSubmit}>
             <label htmlFor="code" className="pixel">
-              Room code
+              Room code or invite link
             </label>
             <div className="entry">
               <input
@@ -260,9 +282,15 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
                 autoFocus
                 autoComplete="off"
                 placeholder="X7K2P"
-                maxLength={8}
                 value={joinCode}
-                onChange={(e) => setJoinCode(sanitizeRoomCode(e.target.value))}
+                autoCapitalize="characters"
+                spellCheck={false}
+                onChange={(e) => {
+                  const value = e.target.value.trim();
+                  const invite = value.match(/(?:[?&]room=|\/r\/)([a-z0-9]{4,8})(?=[/?&#]|$)/i);
+                  setActionError(null);
+                  setJoinCode(sanitizeRoomCode(invite?.[1] ?? value));
+                }}
               />
             </div>
             <div className="options">
@@ -320,7 +348,8 @@ export function HomeScreen({ playerName, onChangePlayerName, onJoinRoom }: HomeS
                 </strong>
                 <small>
                   {room.playerCount}/{room.maxPlayers} players · {room.rules.turnSeconds}s ·{" "}
-                  {room.rules.strikeWord} · {room.phase === "lobby" ? "Lobby" : "Live"}
+                  {room.rules.strikeWord} ·{" "}
+                  {room.phase === "lobby" ? "Lobby" : room.phase === "game_over" ? "Game over" : "Live"}
                 </small>
               </div>
               {room.phase === "lobby" && room.playerCount < room.maxPlayers && (

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Check,
@@ -27,6 +28,7 @@ interface LobbyViewProps {
   onToggleRole: (role: PlayerRole) => void;
   onKickPlayer: (playerId: string) => void;
   onStartGame: () => void;
+  onHelp: () => void;
 }
 
 const BOT_PERSONALITIES: { id: BotPersonality; label: string; hint: string }[] = [
@@ -46,6 +48,7 @@ export function LobbyView({
   onToggleRole,
   onKickPlayer,
   onStartGame,
+  onHelp,
 }: LobbyViewProps) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [choosingBot, setChoosingBot] = useState(false);
@@ -113,6 +116,9 @@ export function LobbyView({
     <section className="lobby stage">
       <div className="spread stage-title">
         <h1>Room lobby</h1>
+        <button className="link ml-auto mr-2" onClick={onHelp} aria-label="How to play">
+          <BookOpen /> <span className="hidden sm:inline">How to play</span>
+        </button>
         <button className="link leave" onClick={onLeave}>
           <LogOut /> Leave
         </button>
@@ -173,6 +179,11 @@ export function LobbyView({
               </button>
             )}
           </div>
+          {me?.role === "spectator" && (
+            <p className="muted mt-2" role="status">
+              {openSlots ? "You’re watching. Choose Play to take a seat." : "You’re watching. All seats are full."}
+            </p>
+          )}
           <div className="roster">
             {activePlayers.map((player) => (
               <div key={player.id} className="member">

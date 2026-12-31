@@ -1,13 +1,16 @@
 import {
   generateRoomCode,
   sanitizeRoomCode,
-  type PublicRoomSummary,
   type RoomRules,
 } from "../shared/protocol";
 import { GameRoomDO, type WorkerEnv } from "./GameRoomDO";
 import { LobbyRegistryDO } from "./LobbyRegistryDO";
+import { makeDailyPuzzle, type DailyPuzzle } from "../shared/daily";
+import { getDictionary } from "../shared/dictionary";
 
 export { GameRoomDO, LobbyRegistryDO };
+
+let dailyPuzzle: DailyPuzzle | undefined;
 
 interface CreateRoomBody {
   hostName?: string;
@@ -20,6 +23,14 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    if (request.method === "GET" && pathname === "/api/daily") {
+      const date = new Date().toISOString().slice(0, 10);
+      if (dailyPuzzle?.date !== date) dailyPuzzle = makeDailyPuzzle(date, getDictionary());
+      return Response.json(dailyPuzzle, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
     // GET /api/rooms — list active public rooms
     if (request.method === "GET" && pathname === "/api/rooms") {
       const lobbyId = env.LOBBY_REGISTRY.idFromName("global");
@@ -31,42 +42,24 @@ export default {
     if (request.method === "POST" && pathname === "/api/rooms") {
       const body = (await request.json().catch(() => ({}))) as CreateRoomBody;
 
-      // Pick a fresh 5-char room code (retry if an active room happens to occupy it)
-      let roomCode = generateRoomCode(5);
       for (let attempt = 0; attempt < 4; attempt++) {
-        const candidate = generateRoomCode(5);
-        const roomStub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(candidate));
-        const checkRes = await roomStub.fetch(`https://room/summary?code=${candidate}`);
-        if (checkRes.ok) {
-          const summary = (await checkRes.json()) as PublicRoomSummary;
-          if (summary.playerCount === 0 && summary.spectatorCount === 0) {
-            roomCode = candidate;
-            break;
-          }
-        } else {
-          roomCode = candidate;
-          break;
-        }
+        const roomCode = generateRoomCode(5);
+        const roomStub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomCode));
+        const initRes = await roomStub.fetch("https://room/init", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            roomCode,
+            hostName: body.hostName,
+            rules: body.rules,
+            soloWithBots: Boolean(body.soloWithBots),
+          }),
+        });
+        if (initRes.status === 409) continue;
+        if (initRes.ok) return Response.json({ roomCode });
+        break;
       }
-
-      const roomId = env.GAME_ROOMS.idFromName(roomCode);
-      const roomStub = env.GAME_ROOMS.get(roomId);
-      const initRes = await roomStub.fetch("https://room/init", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          roomCode,
-          hostName: body.hostName,
-          rules: body.rules,
-          soloWithBots: Boolean(body.soloWithBots),
-        }),
-      });
-
-      if (!initRes.ok) {
-        return Response.json({ error: "Failed to initialize room" }, { status: 500 });
-      }
-
-      return Response.json({ roomCode });
+      return Response.json({ error: "Failed to initialize room" }, { status: 500 });
     }
 
     // GET /api/rooms/:code — fetch room summary

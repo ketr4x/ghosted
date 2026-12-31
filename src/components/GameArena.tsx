@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, LogOut, Swords } from "lucide-react";
-import { Emotes, Spirit, Strikes } from "./Arcade";
-import type { GhostEmote, RoomSnapshot, Side } from "@shared/protocol";
+import { Spirit, Strikes } from "./Arcade";
+import type { RoomSnapshot, Side } from "@shared/protocol";
 import { SpectralHud } from "@src/components/SpectralHud";
+import { LetterControls } from "./LetterControls";
+import { TurnTimer } from "./TurnTimer";
 import { sfx } from "@src/lib/sfx";
 
 interface GameArenaProps {
   snapshot: RoomSnapshot;
   myId: string | null;
-  activeEmotes: GhostEmote[];
   getSyncedNow: () => number;
   onSendCursorTell: (side: Side, letter: string | null) => void;
   onSubmitLetter: (side: Side, letter: string) => void;
@@ -17,16 +18,9 @@ interface GameArenaProps {
   onLeave: () => void;
 }
 
-const KEYBOARD_ROWS = [
-  ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-  ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-  ["Z", "X", "C", "V", "B", "N", "M"],
-] as const;
-
 export function GameArena({
   snapshot,
   myId,
-  activeEmotes,
   getSyncedNow,
   onSendCursorTell,
   onSubmitLetter,
@@ -34,13 +28,8 @@ export function GameArena({
   onSendGhostEmote,
   onLeave,
 }: GameArenaProps) {
-  const [selectedSide, setSelectedSide] = useState<Side>("right");
-  const [hoveredLetter, setHoveredLetter] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [remainingMs, setRemainingMs] = useState<number>(snapshot.rules.turnSeconds * 1000);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
   const [lockedThisTurn, setLockedThisTurn] = useState(false);
-
-  const lastHeartbeatSecRef = useRef<number | null>(null);
 
   const me = useMemo(
     () => snapshot.players.find((p) => p.id === myId) ?? null,
@@ -53,11 +42,17 @@ export function GameArena({
   const lastMove = snapshot.currentMoves[snapshot.currentMoves.length - 1] ?? null;
 
   const isMyTurn = Boolean(
-    myId && snapshot.phase === "playing" && snapshot.activePlayerId === myId && me?.status === "alive",
+    myId &&
+    snapshot.phase === "playing" &&
+    snapshot.activePlayerId === myId &&
+    me?.status === "alive",
   );
 
   const canChallenge = Boolean(
-    isMyTurn && snapshot.fragment.length >= 1 && snapshot.lastMoverId && snapshot.lastMoverId !== myId,
+    isMyTurn &&
+    snapshot.fragment.length >= 1 &&
+    snapshot.lastMoverId &&
+    snapshot.lastMoverId !== myId,
   );
 
   const activeRoster = useMemo(
@@ -68,14 +63,12 @@ export function GameArena({
     [snapshot.players, snapshot.turnOrder],
   );
 
+  const alive = activeRoster.filter((p) => p.status === "alive");
+  const next = alive[(alive.findIndex((p) => p.id === snapshot.activePlayerId) + 1) % alive.length];
+
   // Reset per-turn selection lock whenever turn/fragment changes
   useEffect(() => {
     setLockedThisTurn(false);
-    setHoveredLetter(null);
-    lastHeartbeatSecRef.current = null;
-    if (snapshot.fragment.length === 0) {
-      setSelectedSide("right");
-    }
   }, [snapshot.activePlayerId, snapshot.fragment, snapshot.roundNumber]);
 
   // Safety unlock if a submission is rejected or dropped over the network
@@ -85,60 +78,6 @@ export function GameArena({
     return () => window.clearTimeout(id);
   }, [lockedThisTurn]);
 
-  // Synchronized countdown ticker + final-3s heartbeat SFX
-  useEffect(() => {
-    const deadline = snapshot.turnDeadlineAt;
-    if (!deadline || snapshot.phase !== "playing") {
-      setRemainingMs(snapshot.rules.turnSeconds * 1000);
-      return;
-    }
-
-    let rafId = 0;
-    const tick = () => {
-      const rem = Math.max(0, deadline - getSyncedNow());
-      setRemainingMs(rem);
-
-      const ceilSec = Math.ceil(rem / 1000);
-      if (ceilSec <= 3 && ceilSec >= 1 && lastHeartbeatSecRef.current !== ceilSec) {
-        lastHeartbeatSecRef.current = ceilSec;
-        const urgency = ceilSec === 1 ? 1 : ceilSec === 2 ? 0.65 : 0.35;
-        sfx.heartbeat(urgency);
-      }
-
-      if (rem > 0) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [snapshot.turnDeadlineAt, snapshot.phase, snapshot.rules.turnSeconds, getSyncedNow]);
-
-  // Broadcast initial side tell when turn begins
-  useEffect(() => {
-    if (isMyTurn && snapshot.fragment.length > 0) {
-      onSendCursorTell(selectedSide, null);
-    }
-  }, [isMyTurn, selectedSide, snapshot.fragment.length, onSendCursorTell]);
-
-  const handleSelectSide = (side: Side) => {
-    if (!isMyTurn || snapshot.fragment.length === 0) return;
-    if (selectedSide !== side) {
-      sfx.hoverTick();
-      setSelectedSide(side);
-      onSendCursorTell(side, hoveredLetter);
-    }
-  };
-
-  const handleLockLetter = (letter: string) => {
-    if (!isMyTurn || lockedThisTurn) return;
-    const upper = letter.toUpperCase();
-    if (!/^[A-Z]$/.test(upper)) return;
-    setLockedThisTurn(true);
-    sfx.unlock();
-    onSubmitLetter(snapshot.fragment.length === 0 ? "right" : selectedSide, upper);
-  };
-
   const handleChallengeClick = () => {
     if (!canChallenge || lockedThisTurn) return;
     setLockedThisTurn(true);
@@ -146,98 +85,16 @@ export function GameArena({
     onTriggerChallenge();
   };
 
-  // Physical keyboard controls when it is my turn
-  useEffect(() => {
-    if (!isMyTurn) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if (e.key === "Tab" && !e.shiftKey && target === document.body && snapshot.fragment.length) {
-        // Keep Tab available for navigation once a slot has focus.
-        e.preventDefault();
-        const nextSide = selectedSide === "left" ? "right" : "left";
-        setSelectedSide(nextSide);
-        document.querySelector<HTMLButtonElement>(`[data-side="${nextSide}"]`)?.focus();
-        return;
-      }
-
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        if (snapshot.fragment.length > 0) {
-          setSelectedSide("left");
-          sfx.hoverTick();
-          onSendCursorTell("left", null);
-        }
-        return;
-      }
-
-      if (e.key === "ArrowRight") {
-        e.preventDefault();
-        if (snapshot.fragment.length > 0) {
-          setSelectedSide("right");
-          sfx.hoverTick();
-          onSendCursorTell("right", null);
-        }
-        return;
-      }
-
-      if (
-        (e.key === " " &&
-          (!target?.matches("button:focus-visible") || target.classList.contains("slot"))) ||
-        e.key === "!"
-      ) {
-        if (canChallenge && !lockedThisTurn) {
-          e.preventDefault();
-          setLockedThisTurn(true);
-          onTriggerChallenge();
-        }
-        return;
-      }
-
-      if (/^[a-zA-Z]$/.test(e.key) && !lockedThisTurn) {
-        e.preventDefault();
-        setLockedThisTurn(true);
-        onSubmitLetter(snapshot.fragment.length === 0 ? "right" : selectedSide, e.key.toUpperCase());
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    isMyTurn,
-    canChallenge,
-    lockedThisTurn,
-    selectedSide,
-    snapshot.fragment.length,
-    onSendCursorTell,
-    onSubmitLetter,
-    onTriggerChallenge,
-  ]);
-
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(snapshot.roomCode);
       sfx.hoverTick();
-      setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 1600);
+      setCopyStatus("copied");
     } catch {
-      // ignore clipboard errors
+      setCopyStatus("manual");
     }
+    window.setTimeout(() => setCopyStatus("idle"), 2200);
   };
-
-  const totalTurnMs = snapshot.rules.turnSeconds * 1000;
-  const timerRatio = Math.max(0, Math.min(1, remainingMs / Math.max(1, totalTurnMs)));
-  const remainingSecText = (remainingMs / 1000).toFixed(1);
-  const isUrgent = remainingMs <= 2600;
-  const isWarning = !isUrgent && remainingMs <= 3800;
 
   // Opponent cursor tell state
   const opponentTell =
@@ -245,38 +102,19 @@ export function GameArena({
       ? snapshot.cursorTell
       : null;
 
-  const fragmentChars = snapshot.fragment.toUpperCase().split("");
-  const newestIndex =
-    fragmentChars.length === 0 ? -1 : lastMove?.side === "left" ? 0 : fragmentChars.length - 1;
-
-  const preview = isMyTurn ? hoveredLetter : opponentTell?.letter?.toUpperCase();
-  const side = isMyTurn ? selectedSide : opponentTell?.side;
+  const preview = opponentTell?.letter?.toUpperCase();
+  const side = opponentTell?.side;
   const locked = !isMyTurn || lockedThisTurn;
-  const slot = (end: Side) => {
-    const active = side === end || !fragmentChars.length;
-    return (
-      <button
-        data-side={end}
-        title={end === "left" ? "Add to front (←)" : "Add to back (→)"}
-        className={`slot ${active ? (isMyTurn ? "selected" : "tell") : ""}`}
-        aria-label={end === "left" ? "Insert letter at front" : "Insert letter at back"}
-        aria-pressed={active}
-        disabled={locked || !fragmentChars.length}
-        onClick={() => handleSelectSide(end)}
-      >
-        {active && preview ? preview : "+"}
-      </button>
-    );
-  };
 
   return (
     <section className="stage arena">
-      <Emotes items={activeEmotes} />
       <div className="spread stage-title">
         <h1>Round {snapshot.roundNumber}</h1>
         <div className="flex items-center gap-5">
           <button className="link" onClick={copyCode}>
-            {copiedCode ? (
+            {copyStatus === "manual" ? (
+              snapshot.roomCode
+            ) : copyStatus === "copied" ? (
               <>
                 <Check />
                 Copied
@@ -298,117 +136,95 @@ export function GameArena({
         {activeRoster.map((player) => (
           <div
             key={player.id}
-            title={player.name}
+            title={player.connected ? player.name : player.name + " · Reconnecting"}
+            aria-current={player.id === snapshot.activePlayerId ? "true" : undefined}
             className={`seat ${player.id === snapshot.activePlayerId ? "current" : player.status}`}
           >
             <Spirit color={player.accentColor} cheeky={player.botPersonality === "bluffer"} />
             <div className="min-w-0">
-              <strong className="block truncate">{player.id === myId ? "You" : player.name}</strong>
+              <strong className="block truncate">
+                {!player.connected && <i className="offline-dot" aria-label="Disconnected" />}
+                {player.id === myId ? "You" : player.name}
+              </strong>
               <Strikes word={snapshot.rules.strikeWord} count={player.strikes} />
             </div>
           </div>
         ))}
       </div>
 
-      <div className="window board">
-        <div className="spread turn">
-          <h2 className={isMyTurn ? "mint" : ""} aria-live="polite">
-            {isMyTurn ? "Your turn" : `${activePlayer?.name ?? "Opponent"}’s turn`}
-          </h2>
-          <strong className={isUrgent ? "pink" : isWarning ? "gold" : "mint"}>
-            {remainingSecText}s
-          </strong>
-        </div>
-        <div className="track">
-          <div
-            className={isUrgent ? "pink" : isWarning ? "gold" : "mint"}
-            style={{ width: timerRatio * 100 + "%" }}
-          />
-        </div>
-        <div
-          className="tiles"
-          style={{
-            fontSize: `min(52px, ${36 / (fragmentChars.length + 2)}rem, ${48 / (fragmentChars.length + 2)}vw)`,
-          }}
+      <div className={`window board ${isMyTurn ? "your-turn" : ""}`}>
+        <TurnTimer
+          title={isMyTurn ? "Your turn" : `${activePlayer?.name ?? "Opponent"}’s turn`}
+          tone={isMyTurn ? "mint" : ""}
+          deadline={snapshot.turnDeadlineAt}
+          duration={snapshot.rules.turnSeconds * 1000}
+          getSyncedNow={getSyncedNow}
         >
-          {fragmentChars.length > 0 && slot("left")}
-          {fragmentChars.map((ch, i) => (
-            <b key={`${i}-${ch}`} className={i === newestIndex ? "latest animate-tile-pop" : ""}>
-              {ch}
-            </b>
-          ))}
-          {slot("right")}
-        </div>
-        <div className="instructions">
-          {isMyTurn ? (
-            fragmentChars.length ? (
+          {next && (
+            <div className={next.id === myId ? "up-next gold" : "up-next muted"}>
+              Next <Spirit color={next.accentColor} />
+              <b className="truncate">{next.id === myId ? "You" : next.name}</b>
+            </div>
+          )}
+        </TurnTimer>
+        <LetterControls
+          fragment={snapshot.fragment}
+          latest={lastMove?.side}
+          enabled={!locked}
+          showKeyboard={!snapshot.spectralIntel}
+          tell={opponentTell}
+          onTell={onSendCursorTell}
+          onPlay={(end, letter) => {
+            setLockedThisTurn(true);
+            onSubmitLetter(end, letter);
+          }}
+          onChallenge={canChallenge ? handleChallengeClick : undefined}
+        >
+          <div className="instructions" role="status">
+            {isMyTurn ? (
+              snapshot.fragment.length ? (
+                <>
+                  Pick a + and play a letter. <span>Avoid {snapshot.rules.minWordLength}+ letter words.</span>
+                </>
+              ) : (
+                <>
+                  Play any letter to begin.{" "}
+                  <span>Avoid {snapshot.rules.minWordLength}+ letter words.</span>
+                </>
+              )
+            ) : !activePlayer?.connected ? (
+              <span className="gold">{activePlayer?.name} is reconnecting…</span>
+            ) : opponentTell ? (
+              <span className="gold">
+                {activePlayer?.name} is considering {preview ?? "a letter"}
+                {snapshot.fragment.length > 0 &&
+                  (side === "left" ? " at the front" : " at the back")}
+                …
+              </span>
+            ) : lastMove ? (
               <>
-                Pick an end<small className="hidden sm:inline"> (← / →)</small>, then type a letter.{" "}
-                <span>Avoid {snapshot.rules.minWordLength}+ letter words.</span>
+                {lastMove.playerName} added <b>{lastMove.letter.toUpperCase()}</b> to the{" "}
+                {lastMove.side === "left" ? "front" : "back"}.
               </>
             ) : (
-              <>
-                Play any letter to begin.{" "}
-                <span>Avoid {snapshot.rules.minWordLength}+ letter words.</span>
-              </>
-            )
-          ) : opponentTell ? (
-            <span className="gold">
-              {activePlayer?.name} is considering {preview ?? "a letter"}
-              {fragmentChars.length > 0 && (side === "left" ? " at the front" : " at the back")}…
-            </span>
-          ) : lastMove ? (
-            <>
-              {lastMove.playerName} added <b>{lastMove.letter.toUpperCase()}</b> to the{" "}
-              {lastMove.side === "left" ? "front" : "back"}.
-            </>
-          ) : (
-            "Waiting for the first letter…"
-          )}
-        </div>
-
+              "Waiting for the first letter…"
+            )}
+          </div>
+        </LetterControls>
         {!snapshot.spectralIntel && (
-          <>
-            <div
-              className="keyboard"
-              onMouseLeave={() => {
-                if (isMyTurn) {
-                  setHoveredLetter(null);
-                  onSendCursorTell(selectedSide, null);
-                }
-              }}
-            >
-              {KEYBOARD_ROWS.map((row, i) => (
-                <div key={i}>
-                  {row.map((letter) => (
-                    <button
-                      key={letter}
-                      disabled={locked}
-                      className={preview === letter ? (isMyTurn ? "selected" : "tell") : ""}
-                      onMouseEnter={() => {
-                        if (!locked) {
-                          setHoveredLetter(letter);
-                          onSendCursorTell(selectedSide, letter);
-                          sfx.hoverTick();
-                        }
-                      }}
-                      onClick={() => handleLockLetter(letter)}
-                    >
-                      {letter}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <button
-              className="push duel"
-              disabled={!canChallenge || locked}
-              onClick={handleChallengeClick}
-            >
-              <Swords />
-              Challenge <kbd>Space</kbd>
-            </button>
-          </>
+          <button
+            className="push duel"
+            disabled={!canChallenge || locked}
+            aria-keyshortcuts="Space"
+            title="Make the last player prove a word containing these letters"
+            onClick={handleChallengeClick}
+          >
+            <Swords />
+            <span className="truncate">
+              Challenge{canChallenge && lastMove ? " " + lastMove.playerName : ""}
+            </span>{" "}
+            <kbd>Space</kbd>
+          </button>
         )}
         {snapshot.spectralIntel && (
           <SpectralHud

@@ -13,13 +13,23 @@ You can also bluff. Play a letter that leaves no possible word and hope the next
 
 ## Playing a round
 
-Create a room and share the invite link. Friends can join in a browser without an account. Add bots to fill any empty seats.
+Choose **How to play** on the home screen or in the lobby to try a move without starting the clock. The lobby example uses the room’s current rules.
+
+Create a room and share the invite link. Friends can open the link or paste it into **Join Room**. Add bots to fill any empty seats.
 
 On your turn, pick either end with **←** or **→**, then type a letter. On a phone, tap a **+** and use the on-screen keyboard. Other players can see which end you’ve picked and which letter you’re hovering over.
 
 Press **Space** or tap **Challenge** instead of playing a letter to call the previous player’s bluff. They have eight seconds to type a word containing the entire fragment, with everyone watching them type. They can keep guessing until the clock runs out.
 
 By default, only words with four or more letters count. Finishing one, losing a challenge or running out of time earns you a letter in **GHO**. Collect all three and you become a ghost. Ghosts and spectators can see how many words still fit. The last player standing wins.
+
+After the match, the host can choose **Play Again** for an immediate rematch or **Back to lobby** to change the rules, add bots or let spectators take a seat. Both options keep the room code and free disconnected seats.
+
+## Daily puzzle
+
+Choose **Daily puzzle** on the home screen or open `/?daily`. Everyone starts with the same three letters until midnight UTC. Add five letters, one at a time, to either end. Every move must leave a route to eight letters inside a longer word without completing a word along the way.
+
+A complete word or a dead end costs a strike and leaves your previous letters in place. A crossed-out key means you already tried that move. You can’t lose another strike for repeating it. Collect **GHO** and the run ends. You can leave and resume in the same browser. After the run, **Share score** copies your result and a link without revealing your letters.
 
 ## Run locally
 

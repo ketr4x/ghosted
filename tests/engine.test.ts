@@ -523,3 +523,84 @@ describe("AI Bots & Full Simulated Match", () => {
     expect(engine.roundResult).not.toBeNull();
   });
 });
+
+describe("Room lifecycle", () => {
+  function room() {
+    const engine = new GameEngine("ABCD5", dict);
+    const { player: host } = engine.addOrReconnectPlayer({ name: "Host" });
+    const { player: guest } = engine.addOrReconnectPlayer({ name: "Guest" });
+    const { player: fan } = engine.addOrReconnectPlayer({ name: "Fan", asSpectator: true });
+    engine.startGame(host.id, 1000, () => 0.9);
+    return { engine, host, guest, fan };
+  }
+
+  it("resolves expired turns and challenges once, even before an alarm fires", () => {
+    const { engine, host, guest } = room();
+    expect(engine.resolveExpiredTurn(6999)).toBeNull();
+    expect(engine.resolveExpiredTurn(7000)?.result.strikePlayerId).toBe(host.id);
+    expect(engine.resolveExpiredTurn(7001)).toBeNull();
+    engine.advanceToNextRound(16000);
+    engine.submitLetter(guest.id, "right", "a", 16010);
+    const challenge = engine.triggerChallenge(host.id, 16100);
+    expect(engine.resolveExpiredTurn(challenge.deadlineAt - 1)).toBeNull();
+    expect(engine.resolveExpiredTurn(challenge.deadlineAt)?.result.strikePlayerId).toBe(guest.id);
+    expect(engine.resolveExpiredTurn(challenge.deadlineAt + 1)).toBeNull();
+  });
+
+  it("lets the host reopen a finished room with its rules and connected players", () => {
+    const { engine, host, guest, fan } = room();
+    expect(() => engine.returnToLobby(host.id)).toThrow(EngineError);
+    host.strikes = 2;
+    engine.submitLetter(host.id, "right", "q");
+    engine.triggerChallenge(guest.id);
+    engine.foldChallenge(host.id);
+    expect(engine.phase).toBe("game_over");
+    expect(() => engine.returnToLobby(fan.id)).toThrow(EngineError);
+    engine.disconnectPlayer(guest.id);
+    expect(() => engine.playAgain(host.id)).toThrow(EngineError);
+    expect(engine.winnerId).toBe(guest.id);
+    engine.returnToLobby(host.id);
+    expect(engine.getSnapshotFor(host.id)).toMatchObject({
+      phase: "lobby", roundNumber: 0, fragment: "", currentMoves: [], turnOrder: [],
+      roundResult: null, winnerId: null, lastMoverId: null, challenge: null,
+    });
+    expect(engine.getPlayer(guest.id)).toBeUndefined();
+    expect(host).toMatchObject({ status: "alive", strikes: 0, isHost: true });
+    expect(fan.status).toBe("spectating");
+    engine.toggleRole(fan.id, "player");
+    engine.startGame(host.id);
+    expect(engine.turnOrder).toContain(fan.id);
+  });
+
+  it("leaves disconnected seats out of an immediate rematch", () => {
+    const { engine, host, guest, fan } = room();
+    host.strikes = 2;
+    engine.handleTurnTimeout(7000);
+    engine.returnToLobby(host.id);
+    engine.toggleRole(fan.id, "player");
+    engine.addBot(host.id);
+    engine.startGame(host.id);
+    engine.disconnectPlayer(guest.id);
+    engine.disconnectPlayer(fan.id);
+    for (let i = 0; i < 12 && engine.phase !== "game_over"; i++) {
+      engine.handleTurnTimeout();
+      if (engine.phase === "round_result") engine.advanceToNextRound();
+    }
+    engine.playAgain(host.id);
+    expect(engine.turnOrder).toHaveLength(2);
+    expect(engine.turnOrder).toContain(host.id);
+    expect(engine.turnOrder).not.toContain(guest.id);
+    expect(engine.turnOrder).not.toContain(fan.id);
+  });
+});
+
+describe("Practice examples", () => {
+  it.each([
+    ["tran", "transit", "rant"],
+    ["racet", "racetrack", "trace"],
+  ])("has a safe move for %s", (safe, proof, strike) => {
+    expect(dict.hasWord(safe, safe.length)).toBe(false);
+    expect(dict.validateChallengeWord(proof, safe, safe.length).valid).toBe(true);
+    expect(dict.hasWord(strike, strike.length)).toBe(true);
+  });
+});

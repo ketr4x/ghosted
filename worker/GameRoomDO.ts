@@ -93,6 +93,7 @@ const STORAGE_HOST_HINT_KEY = "hostNameHint";
 
 export class GameRoomDO extends DurableObject<WorkerEnv> {
   private engine: GameEngine | null = null;
+  private initialized = false;
   private botSchedule: BotAction[] = [];
   private hostNameHint: string | null = null;
 
@@ -115,6 +116,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     this.hostNameHint = typeof savedHostHint === "string" ? savedHostHint : null;
 
     if (savedEngine) {
+      this.initialized = true;
       this.engine = GameEngine.hydrate(savedEngine, dict);
     } else {
       const code = roomCodeHint ? sanitizeRoomCode(roomCodeHint) : "ROOM";
@@ -167,7 +169,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     if (!this.engine) return;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
-      if (excludeConnId && att?.connId === excludeConnId) continue;
+      if (!att?.playerId || att.connId === excludeConnId) continue;
       const snapshot = this.engine.getSnapshotFor(att?.playerId ?? null, now);
       this.sendTo(ws, { type: "state", snapshot });
     }
@@ -358,17 +360,14 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     await this.ctx.storage.setAlarm(Math.max(Date.now(), nextAt));
   }
 
-  private async syncLobby(removeIfEmptyLobby = false): Promise<void> {
+  private async syncLobby(): Promise<void> {
     if (!this.engine) return;
     try {
       const lobbyId = this.env.LOBBY_REGISTRY.idFromName("global");
       const stub = this.env.LOBBY_REGISTRY.get(lobbyId);
 
-      const hasHumans = this.engine.players.some((p) => !p.isBot);
-      if (
-        this.engine.rules.visibility !== "public" ||
-        (removeIfEmptyLobby && this.engine.phase === "lobby" && !hasHumans)
-      ) {
+      const hasHumans = this.engine.players.some((p) => !p.isBot && p.connected);
+      if (this.engine.rules.visibility !== "public" || !hasHumans) {
         await stub.fetch(`https://lobby/room/${encodeURIComponent(this.engine.roomCode)}`, {
           method: "DELETE",
         });
@@ -376,10 +375,6 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       }
 
       const summary: PublicRoomSummary = this.engine.getPublicSummary(Date.now());
-      if (!hasHumans && this.hostNameHint) {
-        summary.hostName = this.hostNameHint;
-      }
-
       await stub.fetch("https://lobby/upsert", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -397,6 +392,8 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       const body = (await request.json().catch(() => ({}))) as InitPayload;
       const code = body.roomCode ? sanitizeRoomCode(body.roomCode) : "ROOM";
       const engine = await this.ensureLoaded(code);
+      if (this.initialized) return Response.json({ error: "Code in use" }, { status: 409 });
+      this.initialized = true;
       const now = Date.now();
 
       if (code) {
@@ -417,7 +414,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
       engine.updatedAt = now;
       await this.persist();
-      await this.syncLobby(false);
+      await this.syncLobby();
 
       const summary = engine.getPublicSummary(now);
       if (this.hostNameHint && !engine.players.some((p) => !p.isBot)) {
@@ -429,6 +426,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     if (request.method === "GET" && url.pathname === "/summary") {
       const codeParam = url.searchParams.get("code") ?? undefined;
       const engine = await this.ensureLoaded(codeParam);
+      if (!this.initialized) return Response.json({ error: "Room not found" }, { status: 404 });
       const summary = engine.getPublicSummary(Date.now());
       if (this.hostNameHint && !engine.players.some((p) => !p.isBot)) {
         summary.hostName = this.hostNameHint;
@@ -491,6 +489,11 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     };
 
     try {
+      if (!this.initialized) {
+        ws.close(4004, "Room not found");
+        return;
+      }
+
       if (parsed.type === "join") {
         const { player, isNew } = engine.addOrReconnectPlayer({
           name: typeof parsed.name === "string" ? parsed.name : "GhostPlayer",
@@ -506,7 +509,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           if (otherAtt?.playerId === player.id) {
             other.serializeAttachment({ ...otherAtt, playerId: null } satisfies SocketAttachment);
             try {
-              other.close(1000, "Reconnected elsewhere");
+              other.close(4002, "Reconnected elsewhere");
             } catch {
               // ignore
             }
@@ -527,7 +530,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         }
         this.broadcastState(now, updatedAtt.connId);
         await this.persist();
-        await this.syncLobby(false);
+        await this.syncLobby();
         return;
       }
 
@@ -537,12 +540,23 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
         return;
       }
 
+      const expired = engine.resolveExpiredTurn(now);
+      if (expired) {
+        this.botSchedule = [];
+        this.emitResolutionSfx(expired);
+        this.broadcastState(now);
+        await this.persist();
+        await this.scheduleNextAlarm();
+        await this.syncLobby();
+        return;
+      }
+
       switch (parsed.type) {
         case "update_rules": {
           engine.updateRules(actorId, parsed.rules ?? {}, now);
           this.broadcastState(now);
           await this.persist();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -550,7 +564,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           engine.addBot(actorId, parsed.personality, now);
           this.broadcastState(now);
           await this.persist();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -558,7 +572,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           engine.removeBot(actorId, parsed.botId, now);
           this.broadcastState(now);
           await this.persist();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -566,7 +580,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           engine.toggleRole(actorId, parsed.role, now);
           this.broadcastState(now);
           await this.persist();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -590,7 +604,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           }
           this.broadcastState(now);
           await this.persist();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -601,7 +615,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -624,13 +638,14 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
               side: parsed.side,
               letter: result.move.letter,
               fragment: result.nextFragment,
+              fragmentLength: result.nextFragment.length,
             });
           }
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
           if (result.resolved) {
-            await this.syncLobby(false);
+            await this.syncLobby();
           }
           break;
         }
@@ -669,7 +684,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
             this.broadcastState(now);
             await this.persist();
             await this.scheduleNextAlarm();
-            await this.syncLobby(false);
+            await this.syncLobby();
           } else {
             this.broadcastSfx("challenge_reject", {
               reason: outcome.reason,
@@ -688,7 +703,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
 
@@ -715,7 +730,15 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
-          await this.syncLobby(false);
+          await this.syncLobby();
+          break;
+        }
+
+        case "return_to_lobby": {
+          engine.returnToLobby(actorId, now);
+          this.broadcastState(now);
+          await this.persist();
+          await this.syncLobby();
           break;
         }
 
@@ -726,7 +749,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
-          await this.syncLobby(false);
+          await this.syncLobby();
           break;
         }
       }
@@ -758,7 +781,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     if (res.changed) {
       this.broadcastState(now, att.connId);
       await this.persist();
-      await this.syncLobby(true);
+      await this.syncLobby();
     }
   }
 
@@ -776,7 +799,15 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     let stateChanged = false;
     let lobbySyncNeeded = false;
 
-    // 1. Execute any due bot micro-actions
+    const expired = engine.resolveExpiredTurn(now);
+    if (expired) {
+      this.botSchedule = [];
+      stateChanged = true;
+      lobbySyncNeeded = true;
+      this.emitResolutionSfx(expired);
+    }
+
+    // Execute any due bot actions.
     while (this.botSchedule.length > 0 && this.botSchedule[0].at <= now + 35) {
       const action = this.botSchedule.shift()!;
 
@@ -814,6 +845,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
                 side: action.side,
                 letter: result.move.letter,
                 fragment: result.nextFragment,
+                fragmentLength: result.nextFragment.length,
               });
               this.planBotActionsIfNeeded(now);
             }
@@ -909,32 +941,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       }
     }
 
-    // 2. Check authoritative turn / challenge / round_result deadlines
     if (
-      engine.phase === "playing" &&
-      engine.turnDeadlineAt !== null &&
-      now >= engine.turnDeadlineAt
-    ) {
-      const resolved = engine.handleTurnTimeout(now);
-      if (resolved) {
-        this.botSchedule = [];
-        stateChanged = true;
-        lobbySyncNeeded = true;
-        this.emitResolutionSfx(resolved);
-      }
-    } else if (
-      engine.phase === "challenge" &&
-      engine.challenge &&
-      now >= engine.challenge.deadlineAt
-    ) {
-      const resolved = engine.handleChallengeTimeout(now);
-      if (resolved) {
-        this.botSchedule = [];
-        stateChanged = true;
-        lobbySyncNeeded = true;
-        this.emitResolutionSfx(resolved);
-      }
-    } else if (
       engine.phase === "round_result" &&
       engine.roundResult &&
       !engine.roundResult.paused &&
@@ -958,7 +965,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     await this.scheduleNextAlarm();
 
     if (lobbySyncNeeded) {
-      await this.syncLobby(false);
+      await this.syncLobby();
     }
   }
 }

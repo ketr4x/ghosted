@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { MatchWord, Reaction } from "./Arcade";
-import { GHOST_EMOTE_OPTIONS, type SpectralIntel } from "@shared/protocol";
+import { EMOTE_COOLDOWN_MS, GHOST_EMOTE_OPTIONS, type SpectralIntel } from "@shared/protocol";
 import { sfx } from "@src/lib/sfx";
 
 interface SpectralHudProps {
@@ -20,13 +20,16 @@ export function SpectralHud({ intel, isGhost, onSendEmote }: SpectralHudProps) {
 
   const history = intel.historyCounts.slice(-6);
 
+  useEffect(() => {
+    if (!lastEmoteEmoji) return;
+    const id = window.setTimeout(() => setLastEmoteEmoji(null), EMOTE_COOLDOWN_MS);
+    return () => window.clearTimeout(id);
+  }, [lastEmoteEmoji]);
+
   const handleEmote = (emoji: string) => {
     sfx.hoverTick();
     onSendEmote(emoji);
     setLastEmoteEmoji(emoji);
-    window.setTimeout(() => {
-      setLastEmoteEmoji((prev) => (prev === emoji ? null : prev));
-    }, 320);
   };
 
   return (
@@ -71,6 +74,7 @@ export function SpectralHud({ intel, isGhost, onSendEmote }: SpectralHudProps) {
         {GHOST_EMOTE_OPTIONS.map((opt) => (
           <button
             key={opt.emoji}
+            disabled={Boolean(lastEmoteEmoji)}
             onClick={() => handleEmote(opt.emoji)}
             className={lastEmoteEmoji === opt.emoji ? "animate-tile-pop" : ""}
             title={opt.label}

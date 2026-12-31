@@ -3,6 +3,7 @@ import type { DictionaryEngine } from "./dictionary";
 import {
   clampRules,
   DEFAULT_ROOM_RULES,
+  EMOTE_COOLDOWN_MS,
   GHOST_EMOTE_OPTIONS,
   PLAYER_ACCENT_PALETTE,
   sanitizePlayerName,
@@ -27,7 +28,6 @@ import {
 
 const ROUND_RESULT_DELAY_MS = 8000;
 const ROUND_RESUME_DELAY_MS = 5000;
-const EMOTE_COOLDOWN_MS = 1200;
 
 export interface SerializedEngineState {
   roomCode: string;
@@ -495,24 +495,41 @@ export class GameEngine {
     this.startFreshMatch(now, rng);
   }
 
+  returnToLobby(actorId: string, now: number = Date.now()): void {
+    this.requireHost(actorId);
+    if (this.phase !== "game_over") {
+      throw new EngineError("Match is not over yet", "NOT_GAME_OVER");
+    }
+    this.resetPlayers();
+    this.phase = "lobby";
+    this.turnOrder = [];
+    this.roundNumber = 0;
+    this.winnerId = null;
+    this.lastRoundStrikePlayerId = null;
+    this.lastMoverId = null;
+    this.fragment = "";
+    this.currentMoves = [];
+    this.roundResult = null;
+    this.updatedAt = now;
+  }
+
+  private resetPlayers(): void {
+    this.players = this.players.filter((p) => p.connected);
+    for (const p of this.players) {
+      p.status = p.role === "player" ? "alive" : "spectating";
+      p.strikes = 0;
+      p.stats = createEmptyStats();
+    }
+    this.lastEmoteAtByPlayer = {};
+  }
+
   private startFreshMatch(now: number, rng: () => number): void {
-    const activePlayers = this.players.filter((p) => p.role === "player");
+    const activePlayers = this.players.filter((p) => p.role === "player" && p.connected);
     if (activePlayers.length < 2) {
       throw new EngineError("Need at least 2 players to start", "NOT_ENOUGH_PLAYERS");
     }
 
-    for (const p of this.players) {
-      if (p.role === "player") {
-        p.status = "alive";
-        p.strikes = 0;
-        p.stats = createEmptyStats();
-      } else {
-        p.status = "spectating";
-        p.strikes = 0;
-        p.stats = createEmptyStats();
-      }
-    }
-
+    this.resetPlayers();
     this.turnOrder = shuffleArray(
       activePlayers.map((p) => p.id),
       rng
@@ -671,6 +688,17 @@ export class GameEngine {
     this.updatedAt = now;
 
     return { ok: true, nextFragment, move };
+  }
+
+  // Check before accepting input too, since an alarm can arrive late.
+  resolveExpiredTurn(now: number): RoundResolutionSummary | null {
+    if (this.phase === "playing" && this.turnDeadlineAt !== null && now >= this.turnDeadlineAt) {
+      return this.handleTurnTimeout(now);
+    }
+    if (this.phase === "challenge" && this.challenge && now >= this.challenge.deadlineAt) {
+      return this.handleChallengeTimeout(now);
+    }
+    return null;
   }
 
   handleTurnTimeout(now: number = Date.now()): RoundResolutionSummary | null {
