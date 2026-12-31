@@ -46,6 +46,10 @@ Open the URL Vite prints. For a quick game, choose **Play Solo vs Bots**, then *
 
 The dev server runs the client and the Cloudflare Worker locally. You don’t need a Cloudflare account to play on localhost.
 
+## Optional Google sign-in
+
+Signing in with Google is optional — guests can play without an account. To enable persistent player stats, match history and daily streaks, copy [.dev.vars.example](.dev.vars.example) to `.dev.vars` locally (or set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `AUTH_SESSION_SECRET` as Worker secrets in production) with `/api/auth/google/callback` as the OAuth redirect URI.
+
 ## Working on the game
 
 [GameRoomDO](worker/GameRoomDO.ts) owns one room’s WebSockets, timers and saved state. [The engine](shared/engine.ts) decides whose turn it is, resolves challenges and filters what each player can see. [The bots](shared/bot.ts) play against the same rules.

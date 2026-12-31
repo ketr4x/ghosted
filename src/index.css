@@ -2327,3 +2327,306 @@ button svg.lucide {
   .arena .strikes:has(:nth-child(7)) .hit { color: var(--pink); }
   .arena .up-next { font-size: 13px; }
 }
+
+
+/* Optional Google Auth & Player Profile */
+.tools .account-pill {
+  width: auto;
+  max-width: 210px;
+  padding: 0 13px;
+  gap: 8px;
+}
+.tools .signin-pill {
+  border-color: #7c67b8;
+}
+.account-label {
+  font-size: 15px;
+  font-weight: 600;
+  max-width: 120px;
+}
+.avatar-img,
+.avatar-fallback {
+  border-radius: 999px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border: 2px solid #7d6ac0;
+  background: #100b29;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.avatar-fallback svg {
+  width: 78%;
+  height: 78%;
+}
+.popup.profile-modal {
+  width: min(580px, calc(100vw - 32px));
+}
+.profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #100b29;
+  border: 1px solid var(--line);
+}
+.profile-name {
+  display: block;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.profile-nick-row {
+  margin-top: 16px;
+}
+.profile-nick-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.profile-nick-controls .entry {
+  flex: 1;
+  height: 48px;
+  margin: 0;
+}
+.profile-nick-controls .push {
+  width: auto;
+  min-width: 96px;
+  min-height: 48px;
+  margin-top: 0;
+  padding: 0 16px;
+  font-size: 15px;
+}
+.profile-badge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #1d143d, #120d2c);
+  border: 1px solid var(--line);
+}
+.profile-badge svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.profile-tabs {
+  margin: 18px 0 16px;
+}
+.profile-tabs button {
+  font-size: 14px;
+  gap: 6px;
+}
+.profile-section {
+  min-height: 220px;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.stat-tile {
+  background: #100b29;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.stat-tile .pixel {
+  font-size: 12px;
+  color: #b7a8e0;
+}
+.stat-tile strong {
+  display: block;
+  font-size: 28px;
+  font-weight: 750;
+  line-height: 1.15;
+  margin: 4px 0 2px;
+}
+.stat-ledger {
+  margin-top: 14px;
+  background: #100b29;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px 14px;
+}
+.stat-ledger > div {
+  padding: 9px 0;
+  font-size: 15px;
+  color: var(--dim);
+}
+.stat-ledger > div + div {
+  border-top: 1px solid #2b214d;
+}
+.stat-ledger b {
+  color: white;
+  font-weight: 650;
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-color: #806ab9 var(--ink);
+  scrollbar-width: thin;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #100b29;
+  border: 1px solid var(--line);
+}
+.history-row.won {
+  border-color: #3f9c8c;
+  background: linear-gradient(120deg, #122634, #100b29 65%);
+}
+.history-rank {
+  width: 30px;
+  text-align: center;
+  font: 700 15px var(--pixel);
+  flex-shrink: 0;
+}
+.history-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.history-meta .strikes {
+  margin-top: 0;
+  gap: 2px;
+}
+.history-meta .strikes span {
+  width: 17px;
+  height: 19px;
+  font-size: 11px;
+  border-radius: 4px;
+}
+.seed-chip {
+  font: 700 14px var(--pixel);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  background: #ffd27d;
+  border-radius: 8px;
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+.profile-footer {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid #413561;
+}
+.signout-link {
+  color: var(--pink);
+}
+.setup-code {
+  margin-top: 12px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  background: #0e0a24;
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--mint);
+}
+@media (max-width: 700px) {
+  .tools .account-pill {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .in-room .account-label,
+  .in-room .account-trophy {
+    display: none;
+  }
+  .account-label {
+    font-size: 13px;
+    max-width: 84px;
+  }
+  .profile-nick-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .profile-tabs button {
+    font-size: 12px;
+    padding: 9px 2px;
+  }
+  .profile-tabs svg {
+    display: none;
+  }
+  .stat-tile strong {
+    font-size: 24px;
+  }
+}
+
+.home-legal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  color: #b4a6d9c7;
+  text-shadow: 0 2px 6px #09051b;
+  margin-top: -12px;
+}
+.home-legal a {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.15s;
+}
+.home-legal a:hover {
+  color: var(--mint);
+  text-decoration: underline;
+}
+.profile-legal-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.profile-legal-links a {
+  color: inherit;
+  text-decoration: none;
+}
+.profile-legal-links a:hover {
+  color: var(--mint);
+  text-decoration: underline;
+}
+.muted-link {
+  color: var(--dim);
+  font-size: 14px;
+}
+.muted-link:hover {
+  color: var(--pink);
+}
+.delete-confirm p {
+  margin-top: 0;
+  font-size: 14px;
+}
+.delete-confirm .pair {
+  margin: 14px 0 0;
+}
+.push.danger {
+  background: linear-gradient(#d83a68, #ab244c);
+  border-color: #ff83ac;
+  box-shadow:
+    0 4px #6b1331,
+    0 6px #0a0621,
+    inset 0 2px #ffffff1f;
+  color: white;
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <rect width="120" height="120" fill="#0c0824" />
+  <g transform="translate(25 20) scale(5)" shape-rendering="crispEdges">
+    <path
+      fill="#63ffda"
+      fill-rule="evenodd"
+      d="M4 0H10V1H12V2H13V4H14V16H11V15H10V14H9V15H8V16H6V15H5V14H4V15H3V16H0V4H1V2H2V1H4Z M3 5H5V10H3Z M9 5H11V10H9Z"
+    />
+  </g>
+</svg>

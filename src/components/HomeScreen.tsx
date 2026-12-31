@@ -240,6 +240,13 @@ export function HomeScreen({
           <ChevronRight />
         </button>
       </section>
+      <footer className="home-legal" aria-label="Legal">
+        <a href="/privacy">Privacy Policy</a>
+        <span aria-hidden="true">·</span>
+        <a href="/terms">Terms of Service</a>
+        <span aria-hidden="true">·</span>
+        <a href="/third-party-notices.txt">Notices</a>
+      </footer>
 
       {panel === "host" && (
         <Popup title="Create a room" close={() => open(null)}>

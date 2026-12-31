@@ -106,10 +106,12 @@ export function Popup({
   title,
   children,
   close,
+  className = "",
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -120,7 +122,7 @@ export function Popup({
   return (
     <dialog
       ref={ref}
-      className="window popup"
+      className={className ? `window popup ${className}` : "window popup"}
       aria-labelledby="popup-title"
       onCancel={(event) => {
         event.preventDefault();

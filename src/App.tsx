@@ -6,6 +6,7 @@ import {
   Maximize,
   Minimize,
   Loader2,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -20,8 +21,15 @@ import { GameArena } from "@src/components/GameArena";
 import { GameOverView } from "@src/components/GameOverView";
 import { HomeScreen } from "@src/components/HomeScreen";
 import { LobbyView } from "@src/components/LobbyView";
+import {
+  AuthSetupModal,
+  GoogleMark,
+  ProfileModal,
+  UserAvatar,
+} from "@src/components/ProfileModal";
 import { RoundResultModal } from "@src/components/RoundResultModal";
 import { sfx } from "@src/lib/sfx";
+import { useAuth } from "@src/lib/useAuth";
 import { useRoomConnection } from "@src/lib/useRoomConnection";
 
 const PLAYER_NAME_KEY = "ghosted_player_name";
@@ -80,7 +88,14 @@ export function App() {
   const [joinAsSpectator, setJoinAsSpectator] = useState<boolean>(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [help, setHelp] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [authSetupOpen, setAuthSetupOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const auth = useAuth();
+  const isLocalhost =
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  const showSignInButton = !auth.loading && !auth.user && (auth.configured || isLocalhost);
+
   useEffect(() => {
     const changed = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", changed);
@@ -96,6 +111,35 @@ export function App() {
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  // Seed empty nickname from the signed-in Google profile without overwriting a custom name.
+  useEffect(() => {
+    if (auth.user?.nickname && playerName.trim().length === 0) {
+      handleChangePlayerName(auth.user.nickname);
+    }
+  }, [auth.user?.nickname, playerName, handleChangePlayerName]);
+
+  const handleSignInClick = useCallback(() => {
+    sfx.unlock();
+    sfx.hoverTick();
+    if (auth.configured) {
+      auth.signIn();
+    } else {
+      setAuthSetupOpen(true);
+    }
+  }, [auth]);
+
+  const handleOpenDaily = useCallback(() => {
+    sfx.unlock();
+    sfx.hoverTick();
+    setConfirmLeave(false);
+    setHelp(false);
+    setActiveRoomCode(null);
+    setPendingInviteRoom(null);
+    setJoinAsSpectator(false);
+    window.history.pushState(null, "", "/?daily");
+    setDaily(true);
   }, []);
 
   const handleJoinRoom = useCallback((code: string, asSpectator = false) => {
@@ -171,6 +215,15 @@ export function App() {
     if (!live) setConfirmLeave(false);
   }, [phase, live]);
 
+  // Refresh profile stats shortly after a match ends so GameOver -> Stats reflects it immediately.
+  useEffect(() => {
+    if (phase !== "game_over" || !auth.user) return;
+    const id = window.setTimeout(() => {
+      void auth.refreshProfile();
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [phase, auth.user, auth.refreshProfile]);
+
   const handleConfirmInviteJoin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingInviteRoom) return;
@@ -208,6 +261,35 @@ export function App() {
               {room.status === "connected" ? activeRoomCode : room.status}
             </div>
           )}
+          {auth.user && auth.profile ? (
+            <button
+              className="tool account-pill"
+              onClick={() => {
+                sfx.unlock();
+                sfx.hoverTick();
+                setProfileOpen(true);
+              }}
+              aria-label="Open profile and stats"
+              title="Your profile & stats"
+            >
+              <UserAvatar picture={auth.user.picture} name={auth.user.name} size={24} />
+              <span className="account-label truncate">{auth.user.nickname}</span>
+              <Trophy size={15} className="gold account-trophy" aria-hidden="true" />
+            </button>
+          ) : (
+            showSignInButton &&
+            !live && (
+              <button
+                className="tool account-pill signin-pill"
+                onClick={handleSignInClick}
+                aria-label="Sign in with Google"
+                title="Optional: sign in with Google to save stats"
+              >
+                <GoogleMark />
+                <span className="account-label">Sign in</span>
+              </button>
+            )
+          )}
           <button
             className="tool"
             onClick={handleToggleMute}
@@ -235,6 +317,19 @@ export function App() {
         </div>
       </header>
       {help && <HowToPlay rules={room.snapshot?.rules} close={() => setHelp(false)} />}
+      {profileOpen && auth.profile && (
+        <ProfileModal
+          profile={auth.profile}
+          onClose={() => setProfileOpen(false)}
+          onRefresh={auth.refreshProfile}
+          onUpdateNickname={auth.updateNickname}
+          onChangeLocalNickname={handleChangePlayerName}
+          onSignOut={auth.signOut}
+          onDeleteAccount={auth.deleteAccount}
+          onOpenDaily={!live ? handleOpenDaily : undefined}
+        />
+      )}
+      {authSetupOpen && <AuthSetupModal onClose={() => setAuthSetupOpen(false)} />}
       {confirmLeave && live && (
         <Popup title="Leave this match?" close={() => setConfirmLeave(false)}>
           <p>The game keeps going while you’re away. The timer is still running.</p>
@@ -246,16 +341,19 @@ export function App() {
       )}
 
       {/* Global Error Toast */}
-      {room.errorToast && (
+      {(room.errorToast || auth.authError) && (
         <div
           role="alert"
           className="fixed bottom-4 left-4 sm:left-auto right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-[#ff2e63]/65 bg-[#190a12]/95 px-4 py-3 text-sm font-medium text-[#ff8aa6] shadow-[0_14px_34px_-8px_rgba(0,0,0,0.9)] backdrop-blur-md"
         >
           <AlertTriangle className="h-4 w-4 shrink-0 text-[#ff2e63]" />
-          <span className="flex-1">{room.errorToast}</span>
+          <span className="flex-1">{room.errorToast ?? auth.authError}</span>
           <button
             type="button"
-            onClick={room.dismissError}
+            onClick={() => {
+              if (room.errorToast) room.dismissError();
+              else auth.dismissAuthError();
+            }}
             aria-label="Dismiss alert"
             className="rounded p-0.5 text-slate-400 hover:text-white"
           >
@@ -267,7 +365,14 @@ export function App() {
       {/* Main Content Stage */}
       <main className="flex flex-1 flex-col">
         {daily ? (
-          <DailyPuzzleView onLeave={handleLeaveRoom} />
+          <DailyPuzzleView
+            onLeave={handleLeaveRoom}
+            profile={auth.profile}
+            authConfigured={auth.configured}
+            onRecordDaily={auth.user ? auth.recordDailyResult : undefined}
+            onOpenStats={auth.profile ? () => setProfileOpen(true) : undefined}
+            onSignIn={auth.configured ? handleSignInClick : undefined}
+          />
         ) : pendingInviteRoom && !activeRoomCode ? (
           <form onSubmit={handleConfirmInviteJoin} className="window m-auto p-6">
             <h2 className="mb-5">
@@ -317,12 +422,7 @@ export function App() {
             playerName={playerName}
             onChangePlayerName={handleChangePlayerName}
             onJoinRoom={handleJoinRoom}
-            onDaily={() => {
-              sfx.unlock();
-              sfx.hoverTick();
-              window.history.pushState(null, "", "/?daily");
-              setDaily(true);
-            }}
+            onDaily={handleOpenDaily}
           />
         ) : room.roomEnded ? (
           <div className="window m-auto text-center p-7" role="alert">
@@ -390,6 +490,8 @@ export function App() {
             onPlayAgain={room.playAgain}
             onReturnToLobby={room.returnToLobby}
             onLeave={handleLeaveRoom}
+            onOpenStats={auth.profile ? () => setProfileOpen(true) : undefined}
+            onSignIn={!auth.user && auth.configured ? handleSignInClick : undefined}
           />
         )}
       </main>

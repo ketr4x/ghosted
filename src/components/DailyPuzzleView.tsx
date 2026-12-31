@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Loader2, LogOut, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Copy, Loader2, LogOut, RefreshCw, Trophy } from "lucide-react";
 import {
   DAILY_GOAL,
   DAILY_STRIKES,
@@ -9,12 +9,30 @@ import {
   type DailyMove,
   type DailyPuzzle,
 } from "@shared/daily";
+import type { UserProfile } from "@shared/profile";
 import { MatchWord, Spirit, Strikes } from "./Arcade";
 import { LetterControls } from "./LetterControls";
+import { GoogleMark } from "./ProfileModal";
 import { readProgress, SAVE_KEY } from "@src/lib/dailyProgress";
 import { sfx } from "@src/lib/sfx";
 
-export function DailyPuzzleView({ onLeave }: { onLeave: () => void }) {
+interface DailyPuzzleViewProps {
+  onLeave: () => void;
+  profile?: UserProfile | null;
+  authConfigured?: boolean;
+  onRecordDaily?: (date: string, moves: DailyMove[]) => Promise<UserProfile | null>;
+  onOpenStats?: () => void;
+  onSignIn?: () => void;
+}
+
+export function DailyPuzzleView({
+  onLeave,
+  profile,
+  authConfigured,
+  onRecordDaily,
+  onOpenStats,
+  onSignIn,
+}: DailyPuzzleViewProps) {
   const [puzzle, setPuzzle] = useState<DailyPuzzle | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -58,7 +76,16 @@ export function DailyPuzzleView({ onLeave }: { onLeave: () => void }) {
         </button>
       </div>
       {puzzle ? (
-        <DailyBoard key={puzzle.date} puzzle={puzzle} onLeave={onLeave} />
+        <DailyBoard
+          key={puzzle.date}
+          puzzle={puzzle}
+          onLeave={onLeave}
+          profile={profile}
+          authConfigured={authConfigured}
+          onRecordDaily={onRecordDaily}
+          onOpenStats={onOpenStats}
+          onSignIn={onSignIn}
+        />
       ) : (
         <div className="window board text-center" role="status">
           {failed ? (
@@ -79,11 +106,57 @@ export function DailyPuzzleView({ onLeave }: { onLeave: () => void }) {
   );
 }
 
-function DailyBoard({ puzzle, onLeave }: { puzzle: DailyPuzzle; onLeave: () => void }) {
+function DailyBoard({
+  puzzle,
+  onLeave,
+  profile,
+  authConfigured,
+  onRecordDaily,
+  onOpenStats,
+  onSignIn,
+}: {
+  puzzle: DailyPuzzle;
+  onLeave: () => void;
+  profile?: UserProfile | null;
+  authConfigured?: boolean;
+  onRecordDaily?: (date: string, moves: DailyMove[]) => Promise<UserProfile | null>;
+  onOpenStats?: () => void;
+  onSignIn?: () => void;
+}) {
   const board = useMemo(() => dailyPaths(puzzle), [puzzle]);
-  const [moves, setMoves] = useState(() => readProgress(puzzle));
+  const cloudRecord = useMemo(
+    () => profile?.daily.recentDays.find((d) => d.date === puzzle.date) ?? null,
+    [profile, puzzle.date],
+  );
+  const [moves, setMoves] = useState<DailyMove[]>(() => {
+    const local = readProgress(puzzle);
+    if (local.length > 0) return local;
+    return cloudRecord?.moves ?? [];
+  });
   const [saveFailed, setSaveFailed] = useState(false);
   const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
+  const submittedDateRef = useRef<string | null>(null);
+
+  // If profile loads after mount and local storage had no run for today, restore from account.
+  useEffect(() => {
+    if (moves.length === 0 && cloudRecord && cloudRecord.moves.length > 0) {
+      setMoves(cloudRecord.moves);
+      try {
+        localStorage.setItem(
+          SAVE_KEY,
+          JSON.stringify({
+            date: puzzle.date,
+            seed: puzzle.seed,
+            moves: cloudRecord.moves,
+            done: true,
+          }),
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [cloudRecord, moves.length, puzzle.date, puzzle.seed]);
+
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === SAVE_KEY) setMoves(readProgress(puzzle));
@@ -93,6 +166,14 @@ function DailyBoard({ puzzle, onLeave }: { puzzle: DailyPuzzle; onLeave: () => v
   }, [puzzle]);
 
   const game = playDaily(board, moves);
+
+  // Save completed run to the signed-in user's account once.
+  useEffect(() => {
+    if (!game.done || !onRecordDaily) return;
+    if (cloudRecord || submittedDateRef.current === puzzle.date) return;
+    submittedDateRef.current = puzzle.date;
+    void onRecordDaily(puzzle.date, moves);
+  }, [game.done, onRecordDaily, cloudRecord, puzzle.date, moves]);
   const last = game.turns.at(-1);
   const { date, seed } = puzzle;
   const label = new Date(date).toLocaleDateString("en-GB", {
@@ -204,6 +285,18 @@ function DailyBoard({ puzzle, onLeave }: { puzzle: DailyPuzzle; onLeave: () => v
           <small className="muted">
             Your score hides your letters. New puzzle at midnight UTC.
           </small>
+          {onOpenStats ? (
+            <button className="link mx-auto mt-3" onClick={onOpenStats}>
+              <Trophy /> View your daily streak & stats
+            </button>
+          ) : (
+            authConfigured &&
+            onSignIn && (
+              <button className="link mx-auto mt-3" onClick={onSignIn}>
+                <GoogleMark /> Sign in with Google to save your streak
+              </button>
+            )
+          )}
         </div>
       ) : (
         <>

@@ -18,16 +18,30 @@ import {
   type SfxEventType,
   type Side,
 } from "../shared/protocol";
+import type { MatchHistoryEntry } from "../shared/profile";
+
+export const INTERNAL_AUTH_USER_HEADER = "X-Ghosted-User-Id";
 
 export interface WorkerEnv {
   GAME_ROOMS: DurableObjectNamespace;
   LOBBY_REGISTRY: DurableObjectNamespace;
+  USER_PROFILES: DurableObjectNamespace;
   ASSETS?: Fetcher;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  AUTH_SESSION_SECRET?: string;
+  SUPPORT_EMAIL?: string;
 }
 
 interface SocketAttachment {
   connId: string;
   playerId: string | null;
+  authUserId: string | null;
+}
+
+interface MatchTrackingState {
+  matchId: string | null;
+  recorded: boolean;
 }
 
 type BotAction =
@@ -90,12 +104,16 @@ interface InitPayload {
 const STORAGE_ENGINE_KEY = "engineState";
 const STORAGE_BOT_SCHEDULE_KEY = "botSchedule";
 const STORAGE_HOST_HINT_KEY = "hostNameHint";
+const STORAGE_PLAYER_USERS_KEY = "playerAuthUserIds";
+const STORAGE_MATCH_TRACKING_KEY = "matchTracking";
 
 export class GameRoomDO extends DurableObject<WorkerEnv> {
   private engine: GameEngine | null = null;
   private initialized = false;
   private botSchedule: BotAction[] = [];
   private hostNameHint: string | null = null;
+  private playerAuthUserIds: Record<string, string> = {};
+  private matchTracking: MatchTrackingState = { matchId: null, recorded: false };
 
   private async ensureLoaded(roomCodeHint?: string): Promise<GameEngine> {
     if (this.engine) {
@@ -106,14 +124,26 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     }
 
     const dict = getDictionary();
-    const [savedEngine, savedSchedule, savedHostHint] = await Promise.all([
-      this.ctx.storage.get<SerializedEngineState>(STORAGE_ENGINE_KEY),
-      this.ctx.storage.get<BotAction[]>(STORAGE_BOT_SCHEDULE_KEY),
-      this.ctx.storage.get<string>(STORAGE_HOST_HINT_KEY),
-    ]);
+    const [savedEngine, savedSchedule, savedHostHint, savedPlayerUsers, savedMatchTracking] =
+      await Promise.all([
+        this.ctx.storage.get<SerializedEngineState>(STORAGE_ENGINE_KEY),
+        this.ctx.storage.get<BotAction[]>(STORAGE_BOT_SCHEDULE_KEY),
+        this.ctx.storage.get<string>(STORAGE_HOST_HINT_KEY),
+        this.ctx.storage.get<Record<string, string>>(STORAGE_PLAYER_USERS_KEY),
+        this.ctx.storage.get<MatchTrackingState>(STORAGE_MATCH_TRACKING_KEY),
+      ]);
 
     this.botSchedule = Array.isArray(savedSchedule) ? savedSchedule : [];
     this.hostNameHint = typeof savedHostHint === "string" ? savedHostHint : null;
+    this.playerAuthUserIds =
+      savedPlayerUsers && typeof savedPlayerUsers === "object" ? { ...savedPlayerUsers } : {};
+    this.matchTracking =
+      savedMatchTracking && typeof savedMatchTracking === "object"
+        ? {
+            matchId: typeof savedMatchTracking.matchId === "string" ? savedMatchTracking.matchId : null,
+            recorded: Boolean(savedMatchTracking.recorded),
+          }
+        : { matchId: null, recorded: false };
 
     if (savedEngine) {
       this.initialized = true;
@@ -131,11 +161,106 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     const entries: Record<string, unknown> = {
       [STORAGE_ENGINE_KEY]: this.engine.serialize(),
       [STORAGE_BOT_SCHEDULE_KEY]: this.botSchedule,
+      [STORAGE_PLAYER_USERS_KEY]: this.playerAuthUserIds,
+      [STORAGE_MATCH_TRACKING_KEY]: this.matchTracking,
     };
     if (this.hostNameHint) {
       entries[STORAGE_HOST_HINT_KEY] = this.hostNameHint;
     }
     await this.ctx.storage.put(entries);
+  }
+
+  private prunePlayerAuthUsers(): void {
+    if (!this.engine) return;
+    const activeIds = new Set(this.engine.players.map((p) => p.id));
+    for (const playerId of Object.keys(this.playerAuthUserIds)) {
+      if (!activeIds.has(playerId)) {
+        delete this.playerAuthUserIds[playerId];
+      }
+    }
+  }
+
+  private beginMatchTracking(): void {
+    this.prunePlayerAuthUsers();
+    this.matchTracking = {
+      matchId: crypto.randomUUID(),
+      recorded: false,
+    };
+  }
+
+  private async recordMatchStatsIfNeeded(now: number): Promise<void> {
+    if (!this.engine || this.engine.phase !== "game_over" || this.matchTracking.recorded) {
+      return;
+    }
+
+    const matchId = this.matchTracking.matchId ?? crypto.randomUUID();
+    this.matchTracking = { matchId, recorded: true };
+
+    const contestants = this.engine.players.filter((p) => p.role === "player");
+    if (contestants.length === 0) return;
+
+    const winner =
+      contestants.find((p) => p.id === this.engine!.winnerId) ??
+      contestants.find((p) => p.status === "alive") ??
+      contestants[0];
+
+    const sortedBoard = [...contestants].sort((a, b) => {
+      if (a.id === winner?.id) return -1;
+      if (b.id === winner?.id) return 1;
+      if (a.strikes !== b.strikes) return a.strikes - b.strikes;
+      return b.stats.lettersPlayed - a.stats.lettersPlayed;
+    });
+
+    const botCount = contestants.filter((p) => p.isBot).length;
+    const humanCount = contestants.length - botCount;
+    const maxStrikes = this.engine.rules.strikeWord.length;
+    const winnerName = winner?.name ?? "Unknown";
+
+    const tasks: Promise<unknown>[] = [];
+    for (let i = 0; i < sortedBoard.length; i++) {
+      const player = sortedBoard[i];
+      if (player.isBot) continue;
+      const authUserId = this.playerAuthUserIds[player.id];
+      if (!authUserId) continue;
+
+      const entry: MatchHistoryEntry = {
+        matchId,
+        roomCode: this.engine.roomCode,
+        playedAt: now,
+        won: player.id === winner?.id,
+        placement: i + 1,
+        playerCount: contestants.length,
+        humanCount,
+        botCount,
+        rounds: this.engine.roundNumber,
+        strikes: player.strikes,
+        maxStrikes,
+        strikeWord: this.engine.rules.strikeWord,
+        lettersPlayed: player.stats.lettersPlayed,
+        challengesWon: player.stats.challengesWon,
+        challengesLost: player.stats.challengesLost,
+        bluffsSurvived: player.stats.bluffsSurvived,
+        wordsCompleted: player.stats.wordsCompleted,
+        winnerName,
+      };
+
+      const stub = this.env.USER_PROFILES.get(this.env.USER_PROFILES.idFromName(authUserId));
+      tasks.push(
+        stub
+          .fetch("https://profile/record-match", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ entry }),
+          })
+          .catch(() => {
+            // Best-effort stats persistence — never disrupt active game room
+          }),
+      );
+    }
+
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
   }
 
   private sendTo(ws: WebSocket, msg: ServerMessage): void {
@@ -443,10 +568,12 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       const codeParam = url.searchParams.get("code") ?? undefined;
       await this.ensureLoaded(codeParam);
 
+      const authUserId = request.headers.get(INTERNAL_AUTH_USER_HEADER)?.trim() || null;
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       const connId = crypto.randomUUID();
-      const attachment: SocketAttachment = { connId, playerId: null };
+      const attachment: SocketAttachment = { connId, playerId: null, authUserId };
 
       this.ctx.acceptWebSocket(server, [connId]);
       server.serializeAttachment(attachment);
@@ -486,6 +613,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     const att = (ws.deserializeAttachment() as SocketAttachment | null) ?? {
       connId: crypto.randomUUID(),
       playerId: null,
+      authUserId: null,
     };
 
     try {
@@ -516,8 +644,16 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           }
         }
 
-        const updatedAtt: SocketAttachment = { connId: att.connId, playerId: player.id };
+        const updatedAtt: SocketAttachment = {
+          connId: att.connId,
+          playerId: player.id,
+          authUserId: att.authUserId ?? null,
+        };
         ws.serializeAttachment(updatedAtt);
+
+        if (updatedAtt.authUserId) {
+          this.playerAuthUserIds[player.id] = updatedAtt.authUserId;
+        }
 
         this.sendTo(ws, {
           type: "welcome",
@@ -544,6 +680,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
       if (expired) {
         this.botSchedule = [];
         this.emitResolutionSfx(expired);
+        await this.recordMatchStatsIfNeeded(now);
         this.broadcastState(now);
         await this.persist();
         await this.scheduleNextAlarm();
@@ -586,6 +723,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
         case "kick_player": {
           const kicked = engine.kickPlayer(actorId, parsed.playerId, now);
+          delete this.playerAuthUserIds[kicked.id];
           for (const targetWs of this.ctx.getWebSockets()) {
             const targetAtt = targetWs.deserializeAttachment() as SocketAttachment | null;
             if (targetAtt?.playerId === kicked.id) {
@@ -610,6 +748,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
         case "start_game": {
           engine.startGame(actorId, now);
+          this.beginMatchTracking();
           this.planBotActionsIfNeeded(now);
           this.broadcastSfx("round_start", { roundNumber: engine.roundNumber });
           this.broadcastState(now);
@@ -632,6 +771,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           if (result.resolved) {
             this.botSchedule = [];
             this.emitResolutionSfx(result.resolved);
+            await this.recordMatchStatsIfNeeded(now);
           } else {
             this.planBotActionsIfNeeded(now);
             this.broadcastSfx("letter_lock", {
@@ -681,6 +821,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           if (outcome.accepted && outcome.resolved) {
             this.botSchedule = [];
             this.emitResolutionSfx(outcome.resolved);
+            await this.recordMatchStatsIfNeeded(now);
             this.broadcastState(now);
             await this.persist();
             await this.scheduleNextAlarm();
@@ -700,6 +841,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           const resolved = engine.foldChallenge(actorId, now);
           this.botSchedule = [];
           this.emitResolutionSfx(resolved);
+          await this.recordMatchStatsIfNeeded(now);
           this.broadcastState(now);
           await this.persist();
           await this.scheduleNextAlarm();
@@ -726,6 +868,8 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
           if (advanced) {
             this.planBotActionsIfNeeded(now);
             this.broadcastSfx("round_start", { roundNumber: engine.roundNumber });
+          } else {
+            await this.recordMatchStatsIfNeeded(now);
           }
           this.broadcastState(now);
           await this.persist();
@@ -736,6 +880,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
         case "return_to_lobby": {
           engine.returnToLobby(actorId, now);
+          this.prunePlayerAuthUsers();
           this.broadcastState(now);
           await this.persist();
           await this.syncLobby();
@@ -744,6 +889,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
 
         case "play_again": {
           engine.playAgain(actorId, now);
+          this.beginMatchTracking();
           this.planBotActionsIfNeeded(now);
           this.broadcastSfx("round_start", { roundNumber: engine.roundNumber });
           this.broadcastState(now);
@@ -778,6 +924,9 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     const engine = await this.ensureLoaded();
     const now = Date.now();
     const res = engine.disconnectPlayer(att.playerId, now, true);
+    if (res.removed) {
+      delete this.playerAuthUserIds[att.playerId];
+    }
     if (res.changed) {
       this.broadcastState(now, att.connId);
       await this.persist();
@@ -958,6 +1107,7 @@ export class GameRoomDO extends DurableObject<WorkerEnv> {
     }
 
     if (stateChanged) {
+      await this.recordMatchStatsIfNeeded(now);
       this.broadcastState(now);
     }
 

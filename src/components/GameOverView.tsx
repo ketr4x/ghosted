@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Crown, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp, Crown, RotateCcw, Trophy } from "lucide-react";
 import { Explorer, RoundSummary, Spirit, Strikes } from "./Arcade";
+import { GoogleMark } from "./ProfileModal";
 import type { PlayerState, RoomSnapshot } from "@shared/protocol";
 import { sfx } from "@src/lib/sfx";
 
@@ -10,6 +11,8 @@ interface GameOverViewProps {
   onPlayAgain: () => void;
   onReturnToLobby: () => void;
   onLeave: () => void;
+  onOpenStats?: () => void;
+  onSignIn?: () => void;
 }
 
 interface MatchAward {
@@ -71,7 +74,15 @@ function computeAwards(players: PlayerState[]): MatchAward[] {
   return awards;
 }
 
-export function GameOverView({ snapshot, myId, onPlayAgain, onReturnToLobby, onLeave }: GameOverViewProps) {
+export function GameOverView({
+  snapshot,
+  myId,
+  onPlayAgain,
+  onReturnToLobby,
+  onLeave,
+  onOpenStats,
+  onSignIn,
+}: GameOverViewProps) {
   const [showExplorer, setShowExplorer] = useState(false);
 
   const me = snapshot.players.find((p) => p.id === myId) ?? null;
@@ -188,6 +199,21 @@ export function GameOverView({ snapshot, myId, onPlayAgain, onReturnToLobby, onL
             </button>
             {showExplorer && <Explorer result={finalResult} />}
           </>
+        )}
+        {(onOpenStats || onSignIn) && (
+          <div className="mt-4 pt-3 border-t border-[#413561] flex justify-center">
+            {onOpenStats ? (
+              <button className="link" onClick={onOpenStats}>
+                <Trophy /> View your lifetime stats
+              </button>
+            ) : (
+              onSignIn && (
+                <button className="link" onClick={onSignIn}>
+                  <GoogleMark /> Sign in with Google to save stats
+                </button>
+              )
+            )}
+          </div>
         )}
       </div>
     </section>

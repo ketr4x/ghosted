@@ -1,0 +1,13 @@
+# Optional: enable Google sign-in and persistent player stats.
+# Create an OAuth 2.0 Client ID (Web application) in Google Cloud Console
+# and add Authorized redirect URI:
+#   http://localhost:5173/api/auth/google/callback
+# Copy this file to .dev.vars for local development.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Random HMAC secret (e.g. `openssl rand -hex 32`) for signing session cookies.
+AUTH_SESSION_SECRET=
+
+# Optional: contact email displayed on /privacy and /terms.
+# SUPPORT_EMAIL=
